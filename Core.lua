@@ -373,6 +373,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         db.minimap = db.minimap or {}
         BuildPatterns()
     elseif event == "PLAYER_LOGIN" then
+        SF.wasInGroup = SF.InGroup()
         if SF.SetupUI then SF.SetupUI() end
         SF.UpdateStatuses()
         SF.Changed()
@@ -381,6 +382,15 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     elseif db then  -- roster changed
         SF.Sample()
         SF.UpdateStatuses()
+        local inGroup = SF.InGroup()
+        -- You left the raid, or it disbanded, while tracking: stop and show the attendance code to copy.
+        if SF.wasInGroup and not inGroup and db.att and db.att.tracking then
+            SF.StopTracking()
+            wantRaid = false
+            wipe(queue)
+            if SF.ShowExport then SF.ShowExport() end
+        end
+        SF.wasInGroup = inGroup
         SF.Changed()
     end
 end)

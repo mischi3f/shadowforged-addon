@@ -124,7 +124,7 @@ local function CreateMain()
     end
     _G.ShadowforgedFrame = f
     tinsert(UISpecialFrames, "ShadowforgedFrame")   -- Escape closes it
-    f:SetSize(W, 520)
+    f:SetSize(W, 540)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -139,7 +139,7 @@ local function CreateMain()
         title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOP", 0, -16)
     end
-    title:SetText(GOLD .. "Shadowforged|r Raid")
+    title:SetText(GOLD .. "Shadowforged|r Raid Tools")
 
     local top = templated and -30 or -36
     local logo = f:CreateTexture(nil, "ARTWORK")
@@ -159,14 +159,24 @@ local function CreateMain()
     -- 1. paste box
     local step1 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     step1:SetPoint("TOPLEFT", 16, top - 52)
-    step1:SetText("1. Paste the invite code from Shadowbot (Ctrl+V)")
-    local holder = CreateFrame("Frame", nil, f)
+    step1:SetText("1. Paste the invite code from Shadowbot")
+    -- A clearly outlined input box (tooltip-style border) so it's obvious where to paste.
+    local holder = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     holder:SetPoint("TOPLEFT", step1, "BOTTOMLEFT", 0, -6)
-    holder:SetSize(W - 32, 44)
-    Fill(holder:CreateTexture(nil, "BACKGROUND"), 0, 0, 0, 0.55)
+    holder:SetSize(W - 32, 48)
+    if holder.SetBackdrop then
+        holder:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                             tile = true, tileSize = 16, edgeSize = 14,
+                             insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+        holder:SetBackdropColor(0, 0, 0, 0.85)
+        holder:SetBackdropBorderColor(0.78, 0.64, 0.29, 0.9)   -- guild gold
+    else
+        Fill(holder:CreateTexture(nil, "BACKGROUND"), 0, 0, 0, 0.85)
+    end
     local paste = CreateFrame("EditBox", nil, holder)
-    paste:SetPoint("TOPLEFT", 6, -4)
-    paste:SetPoint("BOTTOMRIGHT", -6, 4)
+    paste:SetPoint("TOPLEFT", 8, -6)
+    paste:SetPoint("BOTTOMRIGHT", -8, 6)
     paste:SetMultiLine(true)
     paste:SetAutoFocus(false)
     paste:SetMaxLetters(0)
@@ -184,15 +194,24 @@ local function CreateMain()
     holder:EnableMouse(true)
     holder:SetScript("OnMouseDown", function() paste:SetFocus() end)
     f.paste = paste
-    f.pasteHint = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.pasteHint = holder:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     f.pasteHint:SetPoint("CENTER")
-    f.pasteHint:SetText("Click here and paste. In Discord: the event's gear button > WoW invite code")
-    paste:SetScript("OnEditFocusGained", function() f.pasteHint:Hide() end)
-    paste:SetScript("OnEditFocusLost", function() f.pasteHint:Show() end)
+    f.pasteHint:SetText("Click here, then press Ctrl+V")
+    paste:SetScript("OnEditFocusGained", function()
+        f.pasteHint:Hide()
+        if holder.SetBackdropBorderColor then holder:SetBackdropBorderColor(1, 0.82, 0, 1) end
+    end)
+    paste:SetScript("OnEditFocusLost", function()
+        f.pasteHint:Show()
+        if holder.SetBackdropBorderColor then holder:SetBackdropBorderColor(0.78, 0.64, 0.29, 0.9) end
+    end)
+    local where = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    where:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 2, -4)
+    where:SetText("Get the code in Discord: the event's gear button > WoW invite code")
 
     -- 2. invite
     local step2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    step2:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -12)
+    step2:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -24)
     step2:SetText("2. Invite")
     f.invite = Button(f, "Invite all", 130)
     f.invite:SetPoint("TOPLEFT", step2, "BOTTOMLEFT", 0, -6)
@@ -223,7 +242,16 @@ local function CreateMain()
     local step3 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     step3:SetPoint("TOPLEFT", listBg, "BOTTOMLEFT", 0, -12)
     step3:SetText("3. Attendance")
-    f.track = Button(f, "Start tracking", 130)
+    f.track = Button(f, "Track only", 130)
+    f.track:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Attendance tracking")
+        GameTooltip:AddLine("Records who is in your raid and for how long, checking every 15 seconds. "
+            .. "It starts by itself when you press Invite all. Use this button when you formed the raid "
+            .. "without the addon's invites. Press it again to stop.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.track:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.track:SetPoint("TOPLEFT", step3, "BOTTOMLEFT", 0, -6)
     f.track:SetScript("OnClick", function()
         local db = SF.DB()
@@ -297,8 +325,8 @@ function SF.Refresh()
         main.att:SetText(("Stopped. %s tracked, %d people seen. Export the code for Shadowbot."):format(
             Minutes(a.total), SF.SeenCount()))
     else
-        main.track:SetText("Start tracking")
-        main.att:SetText("Tracking starts by itself when you press Invite all.")
+        main.track:SetText("Track only")
+        main.att:SetText("Records who is in the raid and for how long. Starts by itself when you press Invite all.")
     end
 end
 
@@ -314,15 +342,16 @@ function SF.SetupUI()
     local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
     if not LDB then return end
     SF.ldb = LDB:NewDataObject("Shadowforged", {
-        type = "data source",   -- shows the icon and "12/25 in raid" in Titan Panel and other LDB bars
+        type = "launcher",      -- Titan Panel: icon only, on the right side by default
         label = "Shadowforged",
+        tocname = "Shadowforged",
         text = SF.Summary(),
         icon = ICON,
         OnClick = function(_, button)
             if button == "RightButton" then SF.ShowExport() else SF.Toggle() end
         end,
         OnTooltipShow = function(tt)
-            tt:AddLine(GOLD .. "Shadowforged|r Raid")
+            tt:AddLine(GOLD .. "Shadowforged|r Raid Tools")
             tt:AddLine(SF.Summary(), 1, 1, 1)
             local a = SF.DB().att
             if a and a.tracking then tt:AddLine("Tracking attendance (" .. Minutes(a.total) .. ")", 0.25, 1, 0.25) end
@@ -333,6 +362,36 @@ function SF.SetupUI()
     })
     local icon = LibStub("LibDBIcon-1.0", true)
     if icon then icon:Register("Shadowforged", SF.ldb, SF.DB().minimap) end
+    SF.TitanDefaults()
+end
+
+-- Titan Panel shows a launcher's label by default. Once per character (Titan's settings are per character),
+-- turn the label off so only the crest shows, on the right side. After that, the player's own choices stay.
+function SF.TitanDefaults()
+    local db = SF.DB()
+    if not TitanGetVar or not TitanSetVar then return end
+    local who = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+    if type(db.titanDefaults) ~= "table" then db.titanDefaults = {} end
+    if db.titanDefaults[who] then return end
+    local tries, waited = 0, 0
+    local f = CreateFrame("Frame")
+    f:SetScript("OnUpdate", function(self, elapsed)
+        waited = waited + elapsed
+        if waited < 1 then return end
+        waited, tries = 0, tries + 1
+        if TitanGetVar("Shadowforged", "ShowIcon") ~= nil then   -- Titan has registered us
+            TitanSetVar("Shadowforged", "ShowIcon", true)
+            TitanSetVar("Shadowforged", "ShowLabelText", false)
+            TitanSetVar("Shadowforged", "ShowRegularText", false)
+            TitanSetVar("Shadowforged", "DisplayOnRightSide", true)
+            if TitanPanel_InitPanelButtons then pcall(TitanPanel_InitPanelButtons) end
+            if TitanPanelButton_UpdateButton then pcall(TitanPanelButton_UpdateButton, "Shadowforged") end
+            db.titanDefaults[who] = true
+            self:SetScript("OnUpdate", nil)
+        elseif tries >= 30 then
+            self:SetScript("OnUpdate", nil)
+        end
+    end)
 end
 
 function SF.ToggleMinimap()
