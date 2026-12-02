@@ -1,5 +1,21 @@
 # Shadowforged Raid Tools
 
+## 1.3.0
+- Guild roster for officers: **Export guild roster** (new section 4 in the window, or `/sfi roster`) reads every guild member, offline ones too, with rank, level, class, notes and days offline, so Shadowbot can keep Discord roles in step with guild ranks. If the Guildo addon is installed, the main each player set there comes along, so alts count for their main.
+- The roster is saved for the Shadowforged uploader (sent after /reload), or press **Copy code** and paste it on event.shadowforged.gg/roster or in Discord. Long codes are shown in parts that each fit a Discord text box.
+
+## 1.2.0
+- Renamed to "SF Invite List".
+- Short codes: invite lists and attendance exports are now compact "!SF:" strings (compressed with LibDeflate). Line breaks or spaces from copying are ignored. Older Shadowbot codes still import.
+- Raid groups: the list carries each player's group from the group planner on event.shadowforged.gg. "Arrange groups" moves everyone into their planned group (needs raid leader or assistant, waits for combat to end), and a checkbox does it automatically as people join. `/sfi groups`, `/sfi autogroups`.
+
+## 1.1.1
+- WoW Forever names: invite codes and attendance handle first and last names ("Toros Barov"), and match a raid member shown with only a first name.
+
+## 1.1.0
+- Raid log: each tracked raid is saved with snapshots every 5 minutes and its attendance code, so the Shadowforged uploader (Windows) can send it to Shadowbot by itself.
+- Optional "Save now?" prompt after each boss kill (checkbox in the window or /sfi saveprompt) so a crash loses less. /sfi save saves any time.
+
 ## 1.0.1
 - Titan Panel: shows just the crest, on the right side, by default.
 - Clearer paste box with a gold border and "Click here, then press Ctrl+V".

@@ -4,6 +4,7 @@ local ADDON, SF = ...
 local ICON = "Interface\\AddOns\\Shadowforged\\Media\\icon"
 local GOLD = "|cffc8a24a"
 local W = 420
+local PART = 3900   -- Discord text boxes take 4000 characters, so longer codes are shown in parts
 
 local STATUS = {   -- status -> colour, label
     joined   = { "|cff40ff40", "In raid" },
@@ -37,7 +38,7 @@ end
 -- ---------------------------------------------------------------- summary (tooltip, Titan text)
 function SF.Summary()
     local db = SF.DB()
-    if not db or not db.invite then return "No invite code loaded" end
+    if not db or not db.invite then return "No SF Invite List loaded" end
     local c = SF.Counts()
     return ("%d/%d in raid"):format(c.joined or 0, c.total)
 end
@@ -64,7 +65,7 @@ local function CopyPopup()
     f.title:SetText("Attendance code: press Ctrl+C to copy")
     f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.hint:SetPoint("TOP", f.title, "BOTTOM", 0, -4)
-    f.hint:SetText("Then in Discord: the event's gear button > WoW invite code > Upload attendance")
+    f.hint:SetText("Then in Discord: the event's gear button > SF Invite List > Upload attendance")
     local box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
     box:SetSize(400, 24)
     box:SetPoint("TOP", f.hint, "BOTTOM", 0, -8)
@@ -80,19 +81,46 @@ local function CopyPopup()
     local close = Button(f, CLOSE or "Close", 90)
     close:SetPoint("BOTTOM", 0, 14)
     close:SetScript("OnClick", function() f:Hide() end)
+    f.next = Button(f, "Next part", 100)
+    f.next:SetPoint("LEFT", close, "RIGHT", 8, 0)
+    f.next:SetScript("OnClick", function() SF.ShowPart(f.part + 1) end)
+    f.next:Hide()
     f:Hide()
     popup = f
     return f
 end
 
-function SF.ShowCode(code, title)
+-- Show a code to copy. A code longer than one Discord box is shown in parts (the bot joins them back up).
+function SF.ShowCode(code, title, hint)
     local f = CopyPopup()
-    f.code = code
-    f.title:SetText(title or "Attendance code: press Ctrl+C to copy")
+    f.parts = {}
+    for i = 1, #code, PART do f.parts[#f.parts + 1] = code:sub(i, i + PART - 1) end
+    f.baseTitle = title or "Attendance code: press Ctrl+C to copy"
+    f.hint:SetText(hint or "Then in Discord: the event's gear button > SF Invite List > Upload attendance")
+    SF.ShowPart(1)
+end
+
+function SF.ShowPart(i)
+    local f = CopyPopup()
+    if not f.parts or not f.parts[i] then return end
+    f.part, f.code = i, f.parts[i]
+    local n = #f.parts
+    f.title:SetText(n > 1 and (f.baseTitle .. (" (part %d of %d)"):format(i, n)) or f.baseTitle)
+    if i < n then f.next:Show() else f.next:Hide() end
     f:Show()
-    f.box:SetText(code)
+    f.box:SetText(f.code)
     f.box:SetFocus()
     f.box:HighlightText()
+end
+
+function SF.ShowRoster()
+    local r = SF.DB().roster
+    if not r or not r.code then
+        SF.Print("No guild roster exported yet. Press Export guild roster (officers).")
+        return
+    end
+    SF.ShowCode(r.code, "Guild roster: press Ctrl+C to copy",
+        "The uploader sends it after /reload. Or paste it at event.shadowforged.gg/roster")
 end
 
 function SF.ShowExport()
@@ -124,7 +152,7 @@ local function CreateMain()
     end
     _G.ShadowforgedFrame = f
     tinsert(UISpecialFrames, "ShadowforgedFrame")   -- Escape closes it
-    f:SetSize(W, 540)
+    f:SetSize(W, 668)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -159,7 +187,7 @@ local function CreateMain()
     -- 1. paste box
     local step1 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     step1:SetPoint("TOPLEFT", 16, top - 52)
-    step1:SetText("1. Paste the invite code from Shadowbot")
+    step1:SetText("1. Paste the SF Invite List from Shadowbot")
     -- A clearly outlined input box (tooltip-style border) so it's obvious where to paste.
     local holder = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     holder:SetPoint("TOPLEFT", step1, "BOTTOMLEFT", 0, -6)
@@ -184,7 +212,7 @@ local function CreateMain()
     paste:SetScript("OnEscapePressed", paste.ClearFocus)
     paste:SetScript("OnTextChanged", function(self, user)
         local text = self:GetText()
-        if user and text:find("SFI1;", 1, true) then
+        if user and (text:find("!SF:", 1, true) or text:find("SFI1;", 1, true)) then
             local ok, err = SF.Import(text)
             if not ok then SF.Print(err) end
             self:SetText("")
@@ -207,7 +235,7 @@ local function CreateMain()
     end)
     local where = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     where:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 2, -4)
-    where:SetText("Get the code in Discord: the event's gear button > WoW invite code")
+    where:SetText("Get the code in Discord: the event's gear button > SF Invite List")
 
     -- 2. invite
     local step2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -216,8 +244,19 @@ local function CreateMain()
     f.invite = Button(f, "Invite all", 130)
     f.invite:SetPoint("TOPLEFT", step2, "BOTTOMLEFT", 0, -6)
     f.invite:SetScript("OnClick", function() SF.InviteAll() end)
+    f.groups = Button(f, "Arrange groups", 130)
+    f.groups:SetPoint("LEFT", f.invite, "RIGHT", 8, 0)
+    f.groups:SetScript("OnClick", function() SF.ArrangeGroups() end)
+    f.groups:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Raid groups")
+        GameTooltip:AddLine("Moves everyone into the raid group set in the group planner on event.shadowforged.gg. "
+            .. "You need to be raid leader or assistant. Waits until combat ends.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.groups:SetScript("OnLeave", function() GameTooltip:Hide() end)
     f.counts = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.counts:SetPoint("LEFT", f.invite, "RIGHT", 10, 0)
+    f.counts:SetPoint("LEFT", step2, "RIGHT", 10, 0)
     f.counts:SetPoint("RIGHT", -16, 0)
     f.counts:SetJustifyH("LEFT")
 
@@ -238,9 +277,19 @@ local function CreateMain()
     f.list:SetSpacing(2)
     f.listContent = content
 
+    f.autoGroups = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    f.autoGroups:SetSize(24, 24)
+    f.autoGroups:SetPoint("TOPLEFT", listBg, "BOTTOMLEFT", -4, -2)
+    local agText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    agText:SetPoint("LEFT", f.autoGroups, "RIGHT", 2, 0)
+    agText:SetText("Move people into their planned groups as they join")
+    f.autoGroups:SetScript("OnClick", function(self)
+        SF.DB().options.autoGroups = self:GetChecked() and true or false
+    end)
+
     -- 3. attendance
     local step3 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    step3:SetPoint("TOPLEFT", listBg, "BOTTOMLEFT", 0, -12)
+    step3:SetPoint("TOPLEFT", listBg, "BOTTOMLEFT", 0, -30)
     step3:SetText("3. Attendance")
     f.track = Button(f, "Track only", 130)
     f.track:SetScript("OnEnter", function(self)
@@ -270,6 +319,51 @@ local function CreateMain()
     f.att:SetPoint("RIGHT", -16, 0)
     f.att:SetJustifyH("LEFT")
 
+    -- Optional: ask to /reload after boss kills, so WoW writes the raid log to disk (crash safety).
+    f.savePrompt = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    f.savePrompt:SetSize(24, 24)
+    f.savePrompt:SetPoint("TOPLEFT", f.att, "BOTTOMLEFT", -4, -6)
+    local spText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    spText:SetPoint("LEFT", f.savePrompt, "RIGHT", 2, 0)
+    spText:SetText("Ask to save the attendance log after each boss kill (reloads UI)")
+    f.savePrompt:SetScript("OnClick", function(self)
+        SF.DB().options.savePrompt = self:GetChecked() and true or false
+    end)
+    f.savePrompt:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Crash safety")
+        GameTooltip:AddLine("WoW only writes the addon's raid log to disk on /reload, logout or exiting the game. "
+            .. "With this on, you're asked after each boss kill; saving takes a few seconds. "
+            .. "The Shadowforged uploader on your PC then sends what was saved to Shadowbot.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.savePrompt:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- 4. guild roster (officers): Discord roles follow guild ranks
+    local step4 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    step4:SetPoint("TOPLEFT", f.savePrompt, "BOTTOMLEFT", 4, -10)
+    step4:SetText("4. Guild roster (officers)")
+    f.roster = Button(f, "Export guild roster", 160)
+    f.roster:SetPoint("TOPLEFT", step4, "BOTTOMLEFT", 0, -6)
+    f.roster:SetScript("OnClick", function() SF.ExportRoster() end)
+    f.roster:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Guild roster")
+        GameTooltip:AddLine("Sends the guild's members and ranks to Shadowbot, so Discord roles follow guild ranks "
+            .. "(officers review the changes). Includes offline members, notes, and mains set in Guildo. "
+            .. "The uploader sends it after a /reload, or copy the code.", 1, 1, 1, true)
+        if not SF.IsGuildOfficer() then GameTooltip:AddLine("Only guild officers can export it.", 1, 0.3, 0.3, true) end
+        GameTooltip:Show()
+    end)
+    f.roster:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.rosterCopy = Button(f, "Copy code", 100)
+    f.rosterCopy:SetPoint("LEFT", f.roster, "RIGHT", 8, 0)
+    f.rosterCopy:SetScript("OnClick", function() SF.ShowRoster() end)
+    f.rosterInfo = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.rosterInfo:SetPoint("LEFT", f.rosterCopy, "RIGHT", 8, 0)
+    f.rosterInfo:SetPoint("RIGHT", -16, 0)
+    f.rosterInfo:SetJustifyH("LEFT")
+
     f:SetScript("OnShow", function() SF.Refresh() end)
     f:Hide()
     return f
@@ -284,7 +378,7 @@ function SF.Refresh()
         main.event:SetText(inv.title or "Raid")
         main.sub:SetText(inv.eventId and ("Shadowbot event #" .. inv.eventId) or "")
     else
-        main.event:SetText("No invite code yet")
+        main.event:SetText("No SF Invite List yet")
         main.sub:SetText("Get one in Discord from the event's gear button, then paste it below.")
     end
 
@@ -297,7 +391,8 @@ function SF.Refresh()
             for _, e in ipairs(inv.list) do
                 if (e.status or "waiting") == key then
                     local extra = (key == "joined" and e.online == false) and " |cff808080(offline)|r" or ""
-                    lines[#lines + 1] = look[1] .. e.name .. "|r  |cff9d9d9d" .. look[2] .. "|r" .. extra
+                    local grp = e.group and ("|cffc8a24aG" .. e.group .. "|r  ") or ""
+                    lines[#lines + 1] = grp .. look[1] .. e.name .. "|r  |cff9d9d9d" .. look[2] .. "|r" .. extra
                 end
             end
         end
@@ -316,6 +411,19 @@ function SF.Refresh()
     main.invite:SetText(queued > 0 and ("Inviting (" .. queued .. ")") or (started and "Re-invite missing" or "Invite all"))
     main.invite:SetEnabled(inv ~= nil)
 
+    main.groups:SetEnabled(SF.HasGroups())
+    main.autoGroups:SetChecked(db and db.options and db.options.autoGroups or false)
+    main.savePrompt:SetChecked(db and db.options and db.options.savePrompt or false)
+    local officer = SF.IsGuildOfficer()
+    main.roster:SetEnabled(officer and not SF.RosterPending())
+    main.roster:SetText(SF.RosterPending() and "Reading..." or "Export guild roster")
+    local r = db and db.roster
+    main.rosterCopy:SetEnabled(r ~= nil and r.code ~= nil)
+    if r and r.exported then
+        main.rosterInfo:SetText(("%d characters, %s"):format(r.count or 0, date and date("%b %d %H:%M", r.exported) or ""))
+    else
+        main.rosterInfo:SetText(officer and "" or "|cff9d9d9dOfficers only|r")
+    end
     local a = db and db.att
     if a and a.tracking then
         main.track:SetText("Stop tracking")

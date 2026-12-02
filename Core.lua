@@ -1,7 +1,6 @@
 -- Shadowforged Raid: invites from a Shadowbot invite code and tracks attendance for Shadowbot.
 -- Codes (copy and paste, since addons can't go online):
---   invite (from Shadowbot):  SFI1;<event id>;<title>;Name1,Name2
---   attendance (to Shadowbot): SFA1;<event id>;<minutes tracked>;Name1:95,Name2:80
+--   SF Invite List (from Shadowbot) and attendance (to Shadowbot) are short "!SF:..." codes; see Codec.lua.
 local ADDON, SF = ...
 _G.Shadowforged = SF
 
@@ -10,6 +9,8 @@ local INVITE_GAP = 0.4        -- seconds between invites, so the server doesn't 
 local INVITE_TIMEOUT = 125    -- invites expire after about two minutes
 local SAMPLE_EVERY = 15       -- seconds between attendance samples
 local MAX_GAP = 300           -- a longer gap (logged out, game closed) isn't counted
+local SNAPSHOT_EVERY = 300    -- raid log: who's present, every 5 minutes
+local MAX_LOGS, MAX_SNAPSHOTS = 20, 200
 
 -- Statuses for names on the invite list. nil = not invited yet.
 SF.JOINED, SF.INVITED, SF.DECLINED, SF.NOTFOUND = "joined", "invited", "declined", "notfound"
@@ -23,13 +24,33 @@ function SF.Print(msg)
 end
 
 -- ---------------------------------------------------------------- names
+-- WoW Forever characters have a first and last name ("Toros Barov"), so names can contain spaces.
 function SF.Short(name)
     if not name then return nil end
-    return (name:gsub("%-.*$", ""))           -- Name-Realm -> Name
+    name = name:gsub("%-[^%s]*$", "")             -- Name-Realm -> Name
+    name = name:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+    return name
 end
 
 function SF.Key(name)
     return SF.Short(name):lower()
+end
+
+-- Same character? Exact match, or one side has only the first name ("Toros" vs "Toros Barov").
+function SF.SameName(a, b)
+    local ka, kb = SF.Key(a), SF.Key(b)
+    if ka == kb then return true end
+    if ka:find(" ", 1, true) and kb:find(" ", 1, true) then return false end
+    return ka:match("^(%S+)") == kb:match("^(%S+)")
+end
+
+-- The roster entry for a name, allowing for first-name-only matches.
+function SF.InRoster(roster, name)
+    local m = roster[SF.Key(name)]
+    if m then return m end
+    for _, entry in pairs(roster) do
+        if SF.SameName(entry.name, name) then return entry end
+    end
 end
 
 -- ---------------------------------------------------------------- group helpers (old and new APIs)
@@ -101,29 +122,42 @@ function SF.Roster()
 end
 
 -- ---------------------------------------------------------------- codes
+-- An SF Invite List code -> event id, title, names, groups (name -> raid group). Reads the short "!SF:" code
+-- and the older readable "SFI1;..." one.
 function SF.ParseInvite(text)
     if type(text) ~= "string" then return nil end
-    local id, title, list = text:match("SFI1;(%d*);([^;]*);([^%s`]*)")
-    if not list then return nil end
-    local names, seen = {}, {}
-    for n in list:gmatch("[^,]+") do
-        local k = SF.Key(n)
+    local names, groups, seen = {}, {}, {}
+    local function add(n, g)
+        n = SF.Short(n or "")
+        local k = n:lower()
         if k ~= "" and not seen[k] then
             seen[k] = true
-            names[#names + 1] = SF.Short(n)
+            names[#names + 1] = n
+            g = tonumber(g)
+            if g and g >= 1 and g <= 8 then groups[n] = g end
         end
     end
-    return tonumber(id), title, names
+    local payload = SF.Decode and SF.Decode(text)
+    if payload then
+        local kind, head, rows = SF.SplitPayload(payload)
+        if kind ~= "I" then return nil end
+        for _, r in ipairs(rows) do add(r[1], r[2]) end
+        return tonumber(head[2]), head[3] or "", names, groups
+    end
+    local id, title, list = text:match("SFI1;(%d*);([^;]*);([^`\"'\r\n;]*)")
+    if not list then return nil end
+    for n in list:gmatch("[^,]+") do add(n) end
+    return tonumber(id), title, names, groups
 end
 
 function SF.Import(text)
-    local id, title, names = SF.ParseInvite(text)
+    local id, title, names, groups = SF.ParseInvite(text)
     if not names then
-        return false, "That isn't a Shadowbot invite code. Get one from the event's gear button in Discord (WoW invite code)."
+        return false, "That isn't an SF Invite List. Get one from the event's gear button in Discord (SF Invite List)."
     end
     if #names == 0 then return false, "That code has no names in it." end
     local list = {}
-    for i, n in ipairs(names) do list[i] = { name = n } end
+    for i, n in ipairs(names) do list[i] = { name = n, group = groups and groups[n] } end
     db.invite = { eventId = id, title = title ~= "" and title or nil, list = list, imported = time() }
     if not db.att or db.att.eventId ~= id then
         db.att = { eventId = id, title = db.invite.title, seen = {}, total = 0, tracking = false }
@@ -141,6 +175,9 @@ function SF.Find(name)
     for _, e in ipairs(db.invite.list) do
         if SF.Key(e.name) == key then return e end
     end
+    for _, e in ipairs(db.invite.list) do
+        if SF.SameName(e.name, name) then return e end
+    end
 end
 
 -- ---------------------------------------------------------------- invite statuses
@@ -148,7 +185,7 @@ function SF.UpdateStatuses()
     if not db or not db.invite then return end
     local roster, t = SF.Roster(), GetTime()
     for _, e in ipairs(db.invite.list) do
-        local m = roster[SF.Key(e.name)]
+        local m = SF.InRoster(roster, e.name)
         if m then
             e.status, e.online = SF.JOINED, m.online
         elseif e.status == SF.JOINED then
@@ -181,13 +218,13 @@ end
 
 -- Invite everyone on the list who isn't in the group yet (also used for "re-invite missing").
 function SF.InviteAll()
-    if not db.invite then SF.Print("Paste an invite code first.") return end
+    if not db.invite then SF.Print("Paste an SF Invite List first.") return end
     if not SF.CanInvite() then SF.Print("You need to be the group leader (or a raid assistant) to invite.") return end
     SF.UpdateStatuses()
     wipe(queue)
-    local me = SF.Key(UnitName("player"))
+    local me = UnitName("player")
     for _, e in ipairs(db.invite.list) do
-        if e.status ~= SF.JOINED and e.status ~= SF.INVITED and SF.Key(e.name) ~= me then
+        if e.status ~= SF.JOINED and e.status ~= SF.INVITED and not SF.SameName(e.name, me) then
             queue[#queue + 1] = e
             e.status = nil
         end
@@ -229,7 +266,7 @@ local function ProcessQueue()
         return   -- in a party: wait for someone to accept, then it becomes a raid
     end
     local e = table.remove(queue, 1)
-    if SF.Roster()[SF.Key(e.name)] then
+    if SF.InRoster(SF.Roster(), e.name) then
         e.status = SF.JOINED
     else
         e.status, e.at = SF.INVITED, t
@@ -280,11 +317,102 @@ function SF.OnSystemMessage(msg)
     end
 end
 
+-- ---------------------------------------------------------------- raid groups from the website
+-- The SF Invite List carries each player's raid group from event.shadowforged.gg's group planner.
+-- Moving people needs raid leader or assistant, and can't happen in combat.
+local MOVE_GAP = 1.0
+local lastMove, arranging, tries = 0, false, {}
+local MAX_TRIES = 5   -- stop retrying someone the game keeps refusing to move
+
+function SF.HasGroups()
+    for _, e in ipairs(db and db.invite and db.invite.list or {}) do
+        if e.group then return true end
+    end
+    return false
+end
+
+-- The next move that gets someone into their planned group: "set", member, group  or  "swap", member, other.
+-- Each move puts one more person in the right place, so this always finishes.
+function SF.NextMove()
+    local members, count = {}, {}
+    for g = 1, 8 do count[g] = 0 end
+    for i = 1, SF.MAX_RAID do
+        local name, _, subgroup = GetRaidRosterInfo(i)
+        if name and subgroup then
+            local e = SF.Find(name)
+            members[#members + 1] = { index = i, name = SF.Short(name), group = subgroup, want = e and e.group }
+            count[subgroup] = (count[subgroup] or 0) + 1
+        end
+    end
+    for _, m in ipairs(members) do
+        if m.want and m.want ~= m.group and (tries[SF.Key(m.name)] or 0) < MAX_TRIES then
+            if count[m.want] < 5 then return "set", m, m.want end
+            for _, o in ipairs(members) do
+                if o.group == m.want and o.want ~= m.want then return "swap", m, o end
+            end
+        end
+    end
+end
+
+function SF.ArrangeGroups()
+    if not SF.HasGroups() then SF.Print("This SF Invite List has no raid groups. Set them on event.shadowforged.gg first.") return end
+    if not SF.InRaid() then SF.Print("Groups can be arranged once you're in a raid.") return end
+    if not SF.CanInvite() then SF.Print("You need to be the raid leader or an assistant to move people.") return end
+    arranging, tries = true, {}
+    if InCombatLockdown and InCombatLockdown() then SF.Print("Arranging groups after combat.") end
+end
+
+local function ProcessGroups()
+    if not (arranging or (db.options.autoGroups and SF.HasGroups())) then return end
+    if not SF.InRaid() or not SF.CanInvite() then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    local t = GetTime()
+    if t - lastMove < MOVE_GAP then return end
+    local kind, m, target = SF.NextMove()
+    if not kind then
+        if arranging then
+            arranging = false
+            SF.Print("Raid groups arranged.")
+        end
+        return
+    end
+    lastMove = t
+    tries[SF.Key(m.name)] = (tries[SF.Key(m.name)] or 0) + 1
+    if kind == "set" then
+        SetRaidSubgroup(m.index, target)
+    else
+        SwapRaidSubgroup(m.index, target.index)
+    end
+end
+
 -- ---------------------------------------------------------------- attendance
+-- ---------------------------------------------------------------- raid log (saved to disk)
+-- Each tracked raid is kept in ShadowforgedDB.log with snapshots and its latest attendance code, so it
+-- survives a crash up to the last time WoW saved (on /reload, logout or exiting the game). The Shadowforged
+-- uploader on your PC reads it from WTF\Account\<account>\SavedVariables\Shadowforged.lua.
+function SF.CurrentLog()
+    local a = db.att
+    if not a or not a.logId then return nil end
+    for i = #db.log, 1, -1 do
+        if db.log[i].id == a.logId then return db.log[i] end
+    end
+end
+
+local function NewLog()
+    local a = db.att
+    local entry = { id = ("%d-%d"):format(time(), math.random(1000, 9999)), eventId = a.eventId, title = a.title,
+                    started = time(), snapshots = {} }
+    db.log[#db.log + 1] = entry
+    while #db.log > MAX_LOGS do table.remove(db.log, 1) end
+    a.logId = entry.id
+    return entry
+end
+
 function SF.StartTracking(quiet)
     if not db.att then db.att = { eventId = nil, seen = {}, total = 0 } end
     db.att.tracking, db.att.last = true, time()
     db.att.started = db.att.started or time()
+    if not SF.CurrentLog() then NewLog() end
     SF.Sample()
     if not quiet then SF.Print("Tracking attendance. Everyone in the raid is counted every few seconds.") end
     SF.Changed()
@@ -294,6 +422,8 @@ function SF.StopTracking()
     if db.att and db.att.tracking then
         SF.Sample()
         db.att.tracking = false
+        local entry = SF.CurrentLog()
+        if entry then entry.ended, entry.code = time(), SF.BuildCode() end
         SF.Print("Stopped tracking attendance. Press Export attendance to get the code for Shadowbot.")
         SF.Changed()
     end
@@ -317,6 +447,18 @@ function SF.Sample()
         if m.online then s.secs = s.secs + dt end
         s.lastSeen = t
     end
+    local entry = SF.CurrentLog()
+    if entry then
+        entry.code, entry.updated = SF.BuildCode(), t
+        if t - (a.lastSnap or 0) >= SNAPSHOT_EVERY then
+            a.lastSnap = t
+            local here = {}
+            for _, m in pairs(SF.Roster()) do here[#here + 1] = m.name end
+            table.sort(here)
+            entry.snapshots[#entry.snapshots + 1] = { t = t, names = table.concat(here, ",") }
+            while #entry.snapshots > MAX_SNAPSHOTS do table.remove(entry.snapshots, 1) end
+        end
+    end
 end
 
 function SF.SeenCount()
@@ -327,6 +469,10 @@ end
 
 function SF.ExportAttendance()
     SF.Sample()
+    return SF.BuildCode()
+end
+
+function SF.BuildCode()
     local a = db.att
     if not a or not next(a.seen) then return nil end
     local list = {}
@@ -335,10 +481,9 @@ function SF.ExportAttendance()
         if x.secs ~= y.secs then return x.secs > y.secs end
         return x.name < y.name
     end)
-    local parts = {}
-    for i, s in ipairs(list) do parts[i] = s.name .. ":" .. math.floor(s.secs / 60 + 0.5) end
-    return ("SFA1;%s;%d;%s"):format(a.eventId and tostring(a.eventId) or "",
-        math.floor((a.total or 0) / 60 + 0.5), table.concat(parts, ","))
+    local lines = { ("A\t%s\t%d"):format(a.eventId and tostring(a.eventId) or "", math.floor((a.total or 0) / 60 + 0.5)) }
+    for _, s in ipairs(list) do lines[#lines + 1] = s.name .. "\t" .. math.floor(s.secs / 60 + 0.5) end
+    return SF.Encode(table.concat(lines, "\n"))
 end
 
 function SF.Clear()
@@ -350,6 +495,110 @@ function SF.Clear()
 end
 
 function SF.DB() return db end
+
+-- ---------------------------------------------------------------- guild roster (officers)
+-- "Export guild roster" reads the whole guild (offline members too) into a code for Shadowbot, which matches it to
+-- Discord so roles follow guild ranks. Saved in ShadowforgedDB.roster, so the uploader sends it after a /reload.
+-- Payload: "R\t<guild>\t<members>\t<time>\t<exported by>" then
+--          "<name>\t<rank>\t<rank index>\t<level>\t<class>\t<days offline>\t<note>\t<officer note>\t<main>"
+-- <main> comes from the Guildo addon if it's installed (players set their main there).
+local ROSTER_WAIT = 3          -- seconds to wait for the server's roster before using what we have
+local rosterWait
+
+function SF.IsGuildOfficer()
+    if not (IsInGuild and IsInGuild()) then return false end
+    if CanEditOfficerNote and CanEditOfficerNote() then return true end
+    if CanGuildPromote and CanGuildPromote() then return true end
+    if CanGuildRemove and CanGuildRemove() then return true end
+    if C_GuildInfo and C_GuildInfo.CanEditOfficerNote and C_GuildInfo.CanEditOfficerNote() then return true end
+    if IsGuildLeader and IsGuildLeader() then return true end
+    return false
+end
+
+local function Clean(text)
+    return (tostring(text or ""):gsub("[\t\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Character -> main, from Guildo's saved data (GuildoDB.guilds["<guild>-<realm>"].entries[name].main.data).
+function SF.GuildoMains(guildName)
+    local out = {}
+    local ok = pcall(function()
+        local guilds = type(GuildoDB) == "table" and GuildoDB.guilds
+        if type(guilds) ~= "table" then return end
+        local want = (guildName or ""):lower()
+        for gkey, g in pairs(guilds) do
+            if type(gkey) == "string" and gkey:gsub("%-.*$", ""):lower() == want and type(g) == "table"
+                and type(g.entries) == "table" then
+                for name, e in pairs(g.entries) do
+                    local main = type(e) == "table" and type(e.main) == "table" and e.main.data
+                    if type(name) == "string" and type(main) == "string" and main ~= "" then
+                        local short = SF.Short(main)
+                        if short ~= "" and SF.Key(short) ~= SF.Key(name) then out[SF.Key(name)] = short end
+                    end
+                end
+            end
+        end
+    end)
+    return ok and out or {}
+end
+
+local function RequestRoster()
+    if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster()
+    elseif GuildRoster then GuildRoster() end
+end
+
+function SF.BuildRosterCode()
+    local total = GetNumGuildMembers and GetNumGuildMembers() or 0
+    local guildName = GetGuildInfo and GetGuildInfo("player") or ""
+    local mains = SF.GuildoMains(guildName)
+    local lines = { table.concat({ "R", Clean(guildName), tostring(total), tostring(time()), Clean(UnitName("player")) }, "\t") }
+    local count = 0
+    for i = 1, total do
+        local name, rank, rankIndex, level, _, _, note, officerNote, _, _, classFile = GetGuildRosterInfo(i)
+        if name then
+            local short = SF.Short(name)
+            local days = ""
+            if GetGuildRosterLastOnline then
+                local y, m, d = GetGuildRosterLastOnline(i)    -- nil while they're online
+                if y then days = tostring(y * 365 + (m or 0) * 30 + (d or 0)) end
+            end
+            lines[#lines + 1] = table.concat({ Clean(short), Clean(rank), tostring(rankIndex or ""), tostring(level or ""),
+                Clean(classFile), days, Clean(note), Clean(officerNote), Clean(mains[SF.Key(short)]) }, "\t")
+            count = count + 1
+        end
+    end
+    return SF.Encode(table.concat(lines, "\n")), count, total
+end
+
+function SF.ExportRoster()
+    if not (IsInGuild and IsInGuild()) then SF.Print("You're not in a guild.") return end
+    if not SF.IsGuildOfficer() then SF.Print("Only guild officers can export the guild roster.") return end
+    if rosterWait then return end
+    local showOffline = GetGuildRosterShowOffline and GetGuildRosterShowOffline()
+    if SetGuildRosterShowOffline then SetGuildRosterShowOffline(true) end   -- offline members count too
+    rosterWait = { showOffline = showOffline, at = GetTime() }
+    RequestRoster()
+    SF.Print("Reading the guild roster...")
+end
+
+function SF.FinishRoster()
+    local w = rosterWait
+    if not w then return end
+    rosterWait = nil
+    local code, count, total = SF.BuildRosterCode()
+    if w.showOffline == false and SetGuildRosterShowOffline then SetGuildRosterShowOffline(false) end
+    if count == 0 then SF.Print("The guild roster came back empty. Open the guild window once, then try again.") return end
+    db.roster = { code = code, exported = time(), count = count, total = total }
+    if total > count then
+        SF.Print(("Only %d of %d members came through. Tick Show Offline Members in the guild window and export again."):format(count, total))
+    else
+        SF.Print(("Guild roster exported: %d characters. /reload so the uploader sends it, or copy the code."):format(count))
+    end
+    if SF.ShowRoster then SF.ShowRoster() end
+    SF.Changed()
+end
+
+function SF.RosterPending() return rosterWait ~= nil end
 
 -- ---------------------------------------------------------------- events
 function SF.Changed()
@@ -365,18 +614,52 @@ Register("GROUP_ROSTER_UPDATE")
 Register("RAID_ROSTER_UPDATE")
 Register("PARTY_MEMBERS_CHANGED")
 Register("CHAT_MSG_SYSTEM")
+Register("ENCOUNTER_END")
+Register("BOSS_KILL")
+Register("GUILD_ROSTER_UPDATE")
 
-frame:SetScript("OnEvent", function(_, event, arg1)
+-- Optional: after a boss kill, offer to save (a /reload makes WoW write the raid log to disk).
+local lastBossPrompt = 0
+StaticPopupDialogs = StaticPopupDialogs or {}
+StaticPopupDialogs.SHADOWFORGED_SAVE = {
+    text = "Boss down! Save the attendance log to disk now?\n(This reloads your UI. It takes a few seconds.)",
+    button1 = "Save now",
+    button2 = "Not now",
+    OnAccept = function() ReloadUI() end,
+    timeout = 60, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+
+function SF.OnBossKill(success)
+    if not success or not db.options.savePrompt or not (db.att and db.att.tracking) then return end
+    if GetTime() - lastBossPrompt < 30 then return end   -- ENCOUNTER_END and BOSS_KILL both fire
+    lastBossPrompt = GetTime()
+    SF.Sample()
+    if InCombatLockdown and InCombatLockdown() then
+        SF.Print("Boss down. Type /sfi save after combat to save the attendance log to disk.")
+    elseif StaticPopup_Show then
+        StaticPopup_Show("SHADOWFORGED_SAVE")
+    end
+end
+
+frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         ShadowforgedDB = ShadowforgedDB or {}
         db = ShadowforgedDB
         db.minimap = db.minimap or {}
+        db.log = db.log or {}
+        db.options = db.options or {}
         BuildPatterns()
     elseif event == "PLAYER_LOGIN" then
         SF.wasInGroup = SF.InGroup()
         if SF.SetupUI then SF.SetupUI() end
         SF.UpdateStatuses()
         SF.Changed()
+    elseif event == "ENCOUNTER_END" then
+        if db then SF.OnBossKill(select(4, ...) == 1) end   -- args: encounterID, name, difficulty, size, success
+    elseif event == "BOSS_KILL" then
+        if db then SF.OnBossKill(true) end
+    elseif event == "GUILD_ROSTER_UPDATE" then
+        if rosterWait and GetTime() - rosterWait.at > 0.2 then SF.FinishRoster() end
     elseif event == "CHAT_MSG_SYSTEM" then
         if db and db.invite and arg1 then SF.OnSystemMessage(arg1) end
     elseif db then  -- roster changed
@@ -399,6 +682,8 @@ local sinceSample, sinceRefresh = 0, 0
 frame:SetScript("OnUpdate", function(_, elapsed)
     if not db then return end
     ProcessQueue()
+    ProcessGroups()
+    if rosterWait and GetTime() - rosterWait.at >= ROSTER_WAIT then SF.FinishRoster() end
     sinceSample = sinceSample + elapsed
     if sinceSample >= SAMPLE_EVERY then
         sinceSample = 0
@@ -415,7 +700,7 @@ SlashCmdList.SHADOWFORGED = function(msg)
     cmd = (cmd or ""):lower()
     if cmd == "" or cmd == "show" then
         if SF.Toggle then SF.Toggle() end
-    elseif (msg or ""):find("SFI1;", 1, true) then
+    elseif (msg or ""):find("!SF:", 1, true) or (msg or ""):find("SFI1;", 1, true) then
         local ok, err = SF.Import(msg)
         if not ok then SF.Print(err) end
     elseif cmd == "import" then
@@ -431,9 +716,26 @@ SlashCmdList.SHADOWFORGED = function(msg)
         if SF.ShowExport then SF.ShowExport() end
     elseif cmd == "clear" then
         SF.Clear()
+    elseif cmd == "save" then
+        SF.Sample()
+        ReloadUI()
+    elseif cmd == "saveprompt" then
+        db.options.savePrompt = not db.options.savePrompt
+        SF.Print(db.options.savePrompt and "After each boss kill you'll be asked to save the attendance log."
+            or "No more save prompts after boss kills.")
+        SF.Changed()
+    elseif cmd == "groups" then
+        SF.ArrangeGroups()
+    elseif cmd == "autogroups" then
+        db.options.autoGroups = not db.options.autoGroups
+        SF.Print(db.options.autoGroups and "People will be moved to their planned raid groups as they join."
+            or "Stopped moving people into groups automatically.")
+        SF.Changed()
+    elseif cmd == "roster" then
+        SF.ExportRoster()
     elseif cmd == "minimap" then
         if SF.ToggleMinimap then SF.ToggleMinimap() end
     else
-        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi start, /sfi stop, /sfi export, /sfi clear, /sfi minimap")
+        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi stop, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi minimap")
     end
 end
