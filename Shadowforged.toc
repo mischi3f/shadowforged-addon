@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: |cffc8a24aShadowforged|r Raid Tools
+## Notes: Mass-invite a Shadowbot sign-up list and export raid attendance back to Shadowbot.
+## Author: Shadowforged
+## Version: @project-version@
+## X-Curse-Project-ID: 1847091
+## IconTexture: Interface\AddOns\Shadowforged\Media\icon
+## SavedVariables: ShadowforgedDB
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+Core.lua
+UI.lua
