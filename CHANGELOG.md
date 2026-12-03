@@ -1,5 +1,10 @@
 # Shadowforged Raid Tools
 
+## 1.4.0
+- Loot log: while attendance is tracked, every epic (or better) item someone in the raid receives is logged with the boss it dropped from. Tick **Blues too** (or `/sfi lootblues`) to log rare items as well.
+- The loot log is saved with the raid log, so the Shadowforged uploader sends it to Shadowbot after a /reload. Shadowbot posts it under the raid in Discord and shows loot history next to attendance on event.shadowforged.gg.
+- **Loot log** button in the window (or `/sfi loot`) lists the raid's items in chat and shows the code to copy, for pasting on the website or in Discord.
+
 ## 1.3.0
 - Guild roster for officers: **Export guild roster** (new section 4 in the window, or `/sfi roster`) reads every guild member, offline ones too, with rank, level, class, notes and days offline, so Shadowbot can keep Discord roles in step with guild ranks. If the Guildo addon is installed, the main each player set there comes along, so alts count for their main.
 - The roster is saved for the Shadowforged uploader (sent after /reload), or press **Copy code** and paste it on event.shadowforged.gg/roster or in Discord. Long codes are shown in parts that each fit a Discord text box.

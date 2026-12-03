@@ -600,6 +600,124 @@ end
 
 function SF.RosterPending() return rosterWait ~= nil end
 
+-- ---------------------------------------------------------------- loot log
+-- While attendance is tracked, every item someone in the raid receives (epic and better by default, blues too if you
+-- tick the box) is saved with the boss it came from. It lives in the raid log next to the attendance code, so the
+-- uploader sends it to Shadowbot, which shows loot history next to attendance on event.shadowforged.gg.
+-- Payload: "L\t<event id>\t<log id>\t<raid started>\t<logged by>" then
+--          "<time>\t<winner>\t<item id>\t<item name>\t<quality>\t<boss>"
+local MAX_LOOT = 400
+local BOSS_WINDOW = 900        -- loot within 15 minutes of a kill counts as that boss's
+local QUALITY_BY_COLOUR = { ff9d9d9d = 0, ffffffff = 1, ff1eff00 = 2, ff0070dd = 3, ffa335ee = 4, ffff8000 = 5,
+                            ffe6cc80 = 6, ff00ccff = 7 }
+local LOOT_RULES = {}
+local lastBoss
+
+local function LootPattern(fmt)
+    if type(fmt) ~= "string" then return nil end
+    local p = fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    p = p:gsub("%%%%%d%%%$s", "(.+)"):gsub("%%%%s", "(.+)"):gsub("%%%%%d%%%$d", "(%%d+)"):gsub("%%%%d", "(%%d+)")
+    return "^" .. p .. "$"
+end
+
+local function BuildLootPatterns()
+    wipe(LOOT_RULES)
+    -- Multiple first: "receives loot: %sx%d." would also match the single-item pattern.
+    for _, rule in ipairs({ { LOOT_ITEM_MULTIPLE, false }, { LOOT_ITEM, false },
+                            { LOOT_ITEM_SELF_MULTIPLE, true }, { LOOT_ITEM_SELF, true } }) do
+        local p = LootPattern(rule[1])
+        if p then LOOT_RULES[#LOOT_RULES + 1] = { p, rule[2] } end
+    end
+end
+
+-- "Name receives loot: [link]." -> winner, item link (nil for anything else)
+function SF.ParseLootMessage(msg)
+    if type(msg) ~= "string" then return nil end
+    for _, rule in ipairs(LOOT_RULES) do
+        local a, b = msg:match(rule[1])
+        if a then
+            if rule[2] then return UnitName("player"), a end
+            return SF.Short(a), b
+        end
+    end
+end
+
+-- item link -> id, name, quality
+function SF.ItemFromLink(link)
+    if type(link) ~= "string" then return nil end
+    local id = tonumber(link:match("|Hitem:(%d+)"))
+    local name = link:match("|h%[(.-)%]|h")
+    if not id or not name then return nil end
+    local quality
+    if GetItemInfo then
+        local ok, _, _, q = pcall(GetItemInfo, link)
+        if ok then quality = q end
+    end
+    if not quality then quality = QUALITY_BY_COLOUR[(link:match("|c(%x%x%x%x%x%x%x%x)") or ""):lower()] end
+    return id, name, quality
+end
+
+function SF.LootMinQuality()
+    return (db and db.options and db.options.lootBlues) and 3 or 4
+end
+
+function SF.LootList()
+    local entry = SF.CurrentLog()
+    return entry and entry.loot and entry.loot.items or {}
+end
+
+function SF.BuildLootCode(entry)
+    local items = entry and entry.loot and entry.loot.items
+    if not items or #items == 0 then return nil end
+    local lines = { table.concat({ "L", entry.eventId and tostring(entry.eventId) or "", Clean(entry.id),
+        tostring(entry.started or ""), Clean(UnitName("player")) }, "\t") }
+    for _, it in ipairs(items) do
+        lines[#lines + 1] = table.concat({ tostring(it.t), Clean(it.name), tostring(it.id), Clean(it.item),
+            tostring(it.q or ""), Clean(it.boss) }, "\t")
+    end
+    return SF.Encode(table.concat(lines, "\n"))
+end
+
+function SF.OnBossDown(name)
+    if type(name) == "string" and name ~= "" then lastBoss = { name = name, t = time() } end
+end
+
+function SF.OnLoot(msg)
+    if not (db and db.att and db.att.tracking) or not SF.InRaid() then return end
+    local winner, link = SF.ParseLootMessage(msg)
+    if not winner then return end
+    local id, item, quality = SF.ItemFromLink(link)
+    if not id or (quality or 0) < SF.LootMinQuality() then return end
+    local entry = SF.CurrentLog()
+    if not entry then return end
+    entry.loot = entry.loot or { items = {} }
+    local t = time()
+    local boss = (lastBoss and t - lastBoss.t <= BOSS_WINDOW) and lastBoss.name or ""
+    local items = entry.loot.items
+    items[#items + 1] = { t = t, name = winner, id = id, item = item, q = quality, boss = boss }
+    while #items > MAX_LOOT do table.remove(items, 1) end
+    entry.loot.code = SF.BuildLootCode(entry)
+    SF.Changed()
+end
+
+function SF.ShowLoot()
+    local entry = SF.CurrentLog()
+    local items = SF.LootList()
+    if #items == 0 or not entry or not entry.loot.code then
+        SF.Print("No loot logged in this raid yet. Loot is logged while attendance is tracked.")
+        return
+    end
+    SF.Print(("Loot this raid (%d):"):format(#items))
+    for i = math.max(1, #items - 14), #items do
+        local it = items[i]
+        SF.Print(("  %s: %s%s"):format(it.name, it.item, it.boss ~= "" and (" (" .. it.boss .. ")") or ""))
+    end
+    if SF.ShowCode then
+        SF.ShowCode(entry.loot.code, "Loot log: press Ctrl+C to copy",
+            "The uploader sends it after /reload. Or paste it at event.shadowforged.gg/loot")
+    end
+end
+
 -- ---------------------------------------------------------------- events
 function SF.Changed()
     if SF.OnChanged then SF.OnChanged() end
@@ -617,6 +735,7 @@ Register("CHAT_MSG_SYSTEM")
 Register("ENCOUNTER_END")
 Register("BOSS_KILL")
 Register("GUILD_ROSTER_UPDATE")
+Register("CHAT_MSG_LOOT")
 
 -- Optional: after a boss kill, offer to save (a /reload makes WoW write the raid log to disk).
 local lastBossPrompt = 0
@@ -649,15 +768,21 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         db.log = db.log or {}
         db.options = db.options or {}
         BuildPatterns()
+        BuildLootPatterns()
     elseif event == "PLAYER_LOGIN" then
         SF.wasInGroup = SF.InGroup()
         if SF.SetupUI then SF.SetupUI() end
         SF.UpdateStatuses()
         SF.Changed()
     elseif event == "ENCOUNTER_END" then
-        if db then SF.OnBossKill(select(4, ...) == 1) end   -- args: encounterID, name, difficulty, size, success
+        local name, _, _, success = ...                         -- args: encounterID, name, difficulty, size, success
+        if success == 1 then SF.OnBossDown(name) end
+        if db then SF.OnBossKill(success == 1) end
     elseif event == "BOSS_KILL" then
+        SF.OnBossDown((...))                                    -- args: encounterID, name
         if db then SF.OnBossKill(true) end
+    elseif event == "CHAT_MSG_LOOT" then
+        if db and arg1 then SF.OnLoot(arg1) end
     elseif event == "GUILD_ROSTER_UPDATE" then
         if rosterWait and GetTime() - rosterWait.at > 0.2 then SF.FinishRoster() end
     elseif event == "CHAT_MSG_SYSTEM" then
@@ -733,9 +858,15 @@ SlashCmdList.SHADOWFORGED = function(msg)
         SF.Changed()
     elseif cmd == "roster" then
         SF.ExportRoster()
+    elseif cmd == "loot" then
+        SF.ShowLoot()
+    elseif cmd == "lootblues" then
+        db.options.lootBlues = not db.options.lootBlues
+        SF.Print(db.options.lootBlues and "Logging blue (rare) items as well as epics." or "Logging epic and better items only.")
+        SF.Changed()
     elseif cmd == "minimap" then
         if SF.ToggleMinimap then SF.ToggleMinimap() end
     else
-        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi stop, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi minimap")
+        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi stop, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi loot, /sfi lootblues, /sfi minimap")
     end
 end

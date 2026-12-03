@@ -12,6 +12,8 @@ This addon is created by Claude
 3. After the raid press **Export attendance**, copy the code and press **Upload attendance** in Discord.
 4. Officers: **Export guild roster** sends the guild's members and ranks to Shadowbot, which keeps Discord roles
    (Officers, Members, Whelp) in step with guild ranks. The uploader sends it after a /reload, or paste it on the website.
+5. Loot: while attendance is tracked, the addon logs who won each epic and from which boss. The uploader sends it with
+   attendance, and Shadowbot shows loot history under the raid in Discord and on event.shadowforged.gg/loot.
 
 Install with WowUp (add from GitHub: this repository) or CurseForge, or unzip a release into `Interface/AddOns/`.
 
