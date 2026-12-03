@@ -1,24 +1,50 @@
-# Shadowforged Raid Tools (WoW addon)
+# Shadowforged Companion (WoW addon)
 
-Raid invites and attendance for the Shadowforged guild, paired with Shadowbot on Discord.
-This is a WoW addon for Shadowforged officers and raid leaders.
+The Shadowforged guild's in-game companion to Shadowbot: one-paste raid invites, automatic attendance and loot
+tracking, guild bank logs, and crafter and roster sync with Discord. Made for WoW Forever (interface 16001).
 
-This addon is created by Claude
+Formerly "Shadowforged Raid Tools". Only the name changed: the folder is still `Interface/AddOns/Shadowforged`,
+your settings and logs carry over, and CurseForge keeps updating it.
 
-1. In Discord, open the event's ⚙️ and press **SF Invite List**. Copy the code.
-2. In game, click the Shadowforged minimap button (or Titan Panel, or `/sfi`), paste the code and press **Invite all**.
-   It turns the group into a raid as soon as someone joins and shows who joined, declined or couldn't be found.
-   **Arrange groups** puts everyone in the raid group planned on event.shadowforged.gg.
-3. After the raid press **Export attendance**, copy the code and press **Upload attendance** in Discord.
-4. Officers: **Export guild roster** sends the guild's members and ranks to Shadowbot, which keeps Discord roles
-   (Officers, Members, Whelp) in step with guild ranks. The uploader sends it after a /reload, or paste it on the website.
-5. Loot: while attendance is tracked, the addon logs who won each epic and from which boss. The uploader sends it with
-   attendance, and Shadowbot shows loot history under the raid in Discord and on event.shadowforged.gg/loot.
+This addon is created by Claude.
 
-Install with WowUp (add from GitHub: this repository) or CurseForge, or unzip a release into `Interface/AddOns/`.
+## For everyone
+Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/sfi`.
+
+- **Raid invites.** In Discord, open the event's ⚙️ and press **SF Invite List**, copy the code, paste it into the
+  addon and press **Invite all**. It turns the group into a raid as soon as someone joins and shows who joined,
+  declined or couldn't be found. **Arrange groups** puts everyone in the raid group planned on event.shadowforged.gg.
+- **Automatic attendance.** Tracking starts by itself when you lead or assist a raid and stops when the raid ends
+  (or press **End raid**). Boss kills are logged with who was there for each one. When the raid ends, **Save and
+  upload** sends it, or the Shadowforged uploader sends it when you log out. No uploader? Press **Export attendance**,
+  copy the code and press **📥 Upload attendance** in Discord.
+- **Loot.** While attendance is tracked, every epic is logged with who won it and from which boss, including Gargul
+  awards and soft reserves. Shadowbot shows it under the raid in Discord and on event.shadowforged.gg/loot.
+
+## For officers
+- **Guild roster sync.** **Export guild roster** sends members and ranks to Shadowbot, which keeps Discord roles
+  (Officers, Members, Whelp) in step with guild ranks.
+- **Guild bank log.** Opening the guild vault reads its item and gold logs and what's in each tab. The full history
+  is on the Guild bank page on event.shadowforged.gg.
+- **Crafters (needs Guildo).** Logging out saves the professions, recipes and mains Guildo knows, so Shadowbot can
+  answer "who can make Flask of the Titans?" in Discord and on event.shadowforged.gg/crafters.
+- **Guild history (needs Guild Roster Manager).** Logging out saves GRM's join dates, rank history, alt groups and
+  guild event log, shown on the officers' roster page.
+
+The Shadowforged uploader (Windows, installed from the website's Guild bank page) sends all of this after a /reload
+or logout. Nothing private is ever read or sent: no bags, no personal gold, no locations, no notes.
+
+## Slash commands
+`/sfi` opens the window. Also: `invite`, `groups`, `autogroups`, `start`, `end`, `autotrack`, `endprompt`,
+`export`, `save`, `saveprompt`, `clear`, `roster`, `crafts`, `grm`, `loot`, `lootblues`, `bankauto`, `bankcheck`,
+`minimap`.
+
+## Install
+CurseForge app (search isn't available while the project is unlisted, so use the project link), WowUp (add from
+GitHub: this repository), `/wowaddon` in Discord, or unzip a release into `Interface/AddOns/`.
 
 ## Releasing
-Update `CHANGELOG.md`, then push a tag such as `v1.0.1`. The GitHub Action runs the BigWigs packager, which uploads
+Update `CHANGELOG.md`, then push a tag such as `v1.7.3`. The GitHub Action runs the BigWigs packager, which uploads
 the zip (with `release.json` for WowUp) to GitHub Releases and to CurseForge. It needs the `CURSEFORGE_TOKEN` repository
 secret and the CurseForge project id in `X-Curse-Project-ID` in `Shadowforged.toc`.
 

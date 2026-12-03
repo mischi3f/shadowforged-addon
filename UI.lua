@@ -152,7 +152,7 @@ local function CreateMain()
     end
     _G.ShadowforgedFrame = f
     tinsert(UISpecialFrames, "ShadowforgedFrame")   -- Escape closes it
-    f:SetSize(W, 700)
+    f:SetSize(W, 736)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -162,12 +162,21 @@ local function CreateMain()
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
 
+    -- Version, small, bottom right. Read from the .toc so it always matches the installed release.
+    local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local ver = getMeta and getMeta("Shadowforged", "Version")
+    if type(ver) ~= "string" or ver == "" or ver:find("@", 1, true) then ver = "dev" end
+    f.version = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.version:SetPoint("BOTTOMRIGHT", -12, 8)
+    f.version:SetText("v" .. ver)
+    SF.version = ver
+
     local title = f.TitleText
     if type(title) ~= "table" then
         title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOP", 0, -16)
     end
-    title:SetText(GOLD .. "Shadowforged|r Raid Tools")
+    title:SetText(GOLD .. "Shadowforged|r Companion")
 
     local top = templated and -30 or -36
     local logo = f:CreateTexture(nil, "ARTWORK")
@@ -291,13 +300,14 @@ local function CreateMain()
     local step3 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     step3:SetPoint("TOPLEFT", listBg, "BOTTOMLEFT", 0, -30)
     step3:SetText("3. Attendance")
-    f.track = Button(f, "Track only", 130)
+    f.track = Button(f, "Start tracking", 130)
     f.track:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Attendance tracking")
-        GameTooltip:AddLine("Records who is in your raid and for how long, checking every 15 seconds. "
-            .. "It starts by itself when you press Invite all. Use this button when you formed the raid "
-            .. "without the addon's invites. Press it again to stop.", 1, 1, 1, true)
+        GameTooltip:AddLine("Records who is in your raid, for how long and for which boss kills. "
+            .. "It starts by itself when you lead or assist a raid, and stops when the raid ends. "
+            .. "Press End raid to stop early. The Shadowforged uploader sends it to Shadowbot, which "
+            .. "finds the event by its start time.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     f.track:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -312,7 +322,7 @@ local function CreateMain()
     f.clear = Button(f, "Clear", 80)
     f.clear:SetPoint("LEFT", f.export, "RIGHT", 8, 0)
     f.clear:SetScript("OnClick", function()
-        if IsShiftKeyDown() then SF.Clear() else SF.Print("Shift-click Clear to remove the list and attendance.") end
+        if StaticPopup_Show then StaticPopup_Show("SHADOWFORGED_CLEAR") else SF.Clear() end
     end)
     f.att = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.att:SetPoint("TOPLEFT", f.track, "BOTTOMLEFT", 2, -8)
@@ -391,6 +401,15 @@ local function CreateMain()
     f.rosterInfo:SetPoint("RIGHT", -16, 0)
     f.rosterInfo:SetJustifyH("LEFT")
 
+    -- 5. guild bank (officers): item and gold log for the website
+    local step5 = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    step5:SetPoint("TOPLEFT", f.roster, "BOTTOMLEFT", 0, -12)
+    step5:SetText("5. Guild bank log (officers)")
+    f.bankInfo = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.bankInfo:SetPoint("TOPLEFT", step5, "BOTTOMLEFT", 0, -6)
+    f.bankInfo:SetPoint("RIGHT", -16, 0)
+    f.bankInfo:SetJustifyH("LEFT")
+
     f:SetScript("OnShow", function() SF.Refresh() end)
     f:Hide()
     return f
@@ -457,17 +476,28 @@ function SF.Refresh()
     else
         main.rosterInfo:SetText(officer and "" or "|cff9d9d9dOfficers only|r")
     end
+    local b = db and db.bank
+    local when = b and b.scanned and date and date("%b %d %H:%M", b.scanned)
+    if SF.BankScanning() then
+        main.bankInfo:SetText("Reading the guild vault...")
+    else
+        main.bankInfo:SetText("Read automatically when an officer opens the guild vault; the uploader sends it."
+            .. (when and ("  |cff9d9d9dLast read " .. when .. "|r") or ""))
+    end
     local a = db and db.att
     if a and a.tracking then
-        main.track:SetText("Stop tracking")
-        main.att:SetText(("|cff40ff40Tracking|r for %s. %d people seen so far."):format(Minutes(a.total), SF.SeenCount()))
+        main.track:SetText("End raid")
+        main.att:SetText(("|cff40ff40Tracking|r for %s. %d people seen, %d bosses killed."):format(
+            Minutes(a.total), SF.SeenCount(), #(a.bosses or {})))
     elseif a and next(a.seen or {}) then
-        main.track:SetText("Resume tracking")
-        main.att:SetText(("Stopped. %s tracked, %d people seen. Export the code for Shadowbot."):format(
+        main.track:SetText("Start tracking")
+        main.att:SetText(("Raid over: %s, %d people. The uploader sends it when you log out or /reload."):format(
             Minutes(a.total), SF.SeenCount()))
     else
-        main.track:SetText("Track only")
-        main.att:SetText("Records who is in the raid and for how long. Starts by itself when you press Invite all.")
+        main.track:SetText("Start tracking")
+        main.att:SetText(db and db.options.autoTrack == false
+            and "Records who is in the raid. Press Start tracking (automatic start is off: /sfi autotrack)."
+            or "Starts by itself when you lead or assist a raid, and stops when the raid ends.")
     end
 end
 
@@ -492,7 +522,7 @@ function SF.SetupUI()
             if button == "RightButton" then SF.ShowExport() else SF.Toggle() end
         end,
         OnTooltipShow = function(tt)
-            tt:AddLine(GOLD .. "Shadowforged|r Raid Tools")
+            tt:AddLine(GOLD .. "Shadowforged|r Companion")
             tt:AddLine(SF.Summary(), 1, 1, 1)
             local a = SF.DB().att
             if a and a.tracking then tt:AddLine("Tracking attendance (" .. Minutes(a.total) .. ")", 0.25, 1, 0.25) end

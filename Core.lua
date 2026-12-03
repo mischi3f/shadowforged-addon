@@ -1,5 +1,5 @@
--- Shadowforged Raid: invites from a Shadowbot invite code and tracks attendance for Shadowbot.
--- Codes (copy and paste, since addons can't go online):
+-- Shadowforged Companion: invites from a Shadowbot invite code and tracks attendance for Shadowbot.
+-- Attendance tracks itself (leader or assist in a raid) and the Shadowforged uploader sends it. Codes are the fallback:
 --   SF Invite List (from Shadowbot) and attendance (to Shadowbot) are short "!SF:..." codes; see Codec.lua.
 local ADDON, SF = ...
 _G.Shadowforged = SF
@@ -11,6 +11,7 @@ local SAMPLE_EVERY = 15       -- seconds between attendance samples
 local MAX_GAP = 300           -- a longer gap (logged out, game closed) isn't counted
 local SNAPSHOT_EVERY = 300    -- raid log: who's present, every 5 minutes
 local MAX_LOGS, MAX_SNAPSHOTS = 20, 200
+local RESUME_WITHIN = 900     -- back in a raid within 15 minutes of it ending (disconnect, regroup): same raid
 
 -- Statuses for names on the invite list. nil = not invited yet.
 SF.JOINED, SF.INVITED, SF.DECLINED, SF.NOTFOUND = "joined", "invited", "declined", "notfound"
@@ -159,7 +160,7 @@ function SF.Import(text)
     local list = {}
     for i, n in ipairs(names) do list[i] = { name = n, group = groups and groups[n] } end
     db.invite = { eventId = id, title = title ~= "" and title or nil, list = list, imported = time() }
-    if not db.att or db.att.eventId ~= id then
+    if not db.att or db.att.eventId ~= id or (db.att.ended and not db.att.tracking) then
         db.att = { eventId = id, title = db.invite.title, seen = {}, total = 0, tracking = false }
     end
     wipe(queue)
@@ -408,25 +409,69 @@ local function NewLog()
     return entry
 end
 
+-- A raid that ended more than RESUME_WITHIN ago is finished: the next one starts a fresh record (and log entry).
+local function Finished(a)
+    return a and not a.tracking and a.ended and time() - a.ended > RESUME_WITHIN
+end
+
 function SF.StartTracking(quiet)
+    if Finished(db.att) then db.att = nil end
     if not db.att then db.att = { eventId = nil, seen = {}, total = 0 } end
-    db.att.tracking, db.att.last = true, time()
+    db.att.tracking, db.att.last, db.att.ended = true, time(), nil
     db.att.started = db.att.started or time()
+    db.att.bosses = db.att.bosses or {}
+    SF.holdAuto = nil
     if not SF.CurrentLog() then NewLog() end
     SF.Sample()
     if not quiet then SF.Print("Tracking attendance. Everyone in the raid is counted every few seconds.") end
     SF.Changed()
 end
 
-function SF.StopTracking()
+-- reason: "ended" (the raid disbanded or you left it) or nil (End raid button, /sfi stop).
+function SF.StopTracking(reason)
     if db.att and db.att.tracking then
         SF.Sample()
-        db.att.tracking = false
+        db.att.tracking, db.att.ended = false, time()
         local entry = SF.CurrentLog()
         if entry then entry.ended, entry.code = time(), SF.BuildCode() end
-        SF.Print("Stopped tracking attendance. Press Export attendance to get the code for Shadowbot.")
+        if SF.InRaid() then SF.holdAuto = true end   -- don't start again by itself until you're out of this raid
+        SF.Print((reason == "ended" and "The raid ended" or "Raid ended")
+            .. ". Attendance is saved: the Shadowforged uploader sends it when you log out or /reload. "
+            .. "No uploader? Press Export attendance for the code.")
+        if db.options.endPrompt ~= false and StaticPopup_Show and not (InCombatLockdown and InCombatLockdown()) then
+            StaticPopup_Show("SHADOWFORGED_RAIDOVER")
+        end
         SF.Changed()
     end
+end
+
+-- Tracking starts by itself when you lead or assist a raid (turn off with /sfi autotrack).
+function SF.CheckAutoTrack()
+    if not db or db.options.autoTrack == false then return end
+    if not (SF.InGroup() and SF.InRaid()) then SF.holdAuto = nil return end
+    if SF.holdAuto or (db.att and db.att.tracking) or not SF.CanInvite() then return end
+    SF.StartTracking(true)
+    SF.Print("Tracking attendance for this raid. It stops by itself when the raid ends, "
+        .. "and the Shadowforged uploader sends it to Shadowbot.")
+end
+
+-- A boss kill while tracking: remember it, and who was there for it.
+function SF.RecordBoss(name)
+    local a = db and db.att
+    if not a or not a.tracking or type(name) ~= "string" or name == "" then return end
+    a.bosses = a.bosses or {}
+    local t = time()
+    for _, b in ipairs(a.bosses) do
+        if b.name == name and t - b.t < 120 then return end   -- ENCOUNTER_END and BOSS_KILL both fire
+    end
+    a.bosses[#a.bosses + 1] = { name = name, t = t }
+    SF.Sample()
+    for key, m in pairs(SF.Roster()) do
+        local s = a.seen[key]
+        if s and m.online then s.bosses = (s.bosses or 0) + 1 end
+    end
+    local entry = SF.CurrentLog()
+    if entry then entry.code = SF.BuildCode() end
 end
 
 function SF.Sample()
@@ -482,8 +527,13 @@ function SF.BuildCode()
         if x.secs ~= y.secs then return x.secs > y.secs end
         return x.name < y.name
     end)
-    local lines = { ("A\t%s\t%d"):format(a.eventId and tostring(a.eventId) or "", math.floor((a.total or 0) / 60 + 0.5)) }
-    for _, s in ipairs(list) do lines[#lines + 1] = s.name .. "\t" .. math.floor(s.secs / 60 + 0.5) end
+    -- Header: A, event id (blank if tracked without an SF Invite List), minutes tracked, start time, bosses killed.
+    -- Rows: name, minutes online in the raid, bosses they were there for. Shadowbot finds the event by start time.
+    local lines = { ("A\t%s\t%d\t%d\t%d"):format(a.eventId and tostring(a.eventId) or "",
+        math.floor((a.total or 0) / 60 + 0.5), a.started or time(), #(a.bosses or {})) }
+    for _, s in ipairs(list) do
+        lines[#lines + 1] = ("%s\t%d\t%d"):format(s.name, math.floor(s.secs / 60 + 0.5), s.bosses or 0)
+    end
     return SF.Encode(table.concat(lines, "\n"))
 end
 
@@ -520,28 +570,7 @@ local function Clean(text)
     return (tostring(text or ""):gsub("[\t\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Character -> main, from Guildo's saved data (GuildoDB.guilds["<guild>-<realm>"].entries[name].main.data).
-function SF.GuildoMains(guildName)
-    local out = {}
-    local ok = pcall(function()
-        local guilds = type(GuildoDB) == "table" and GuildoDB.guilds
-        if type(guilds) ~= "table" then return end
-        local want = (guildName or ""):lower()
-        for gkey, g in pairs(guilds) do
-            if type(gkey) == "string" and gkey:gsub("%-.*$", ""):lower() == want and type(g) == "table"
-                and type(g.entries) == "table" then
-                for name, e in pairs(g.entries) do
-                    local main = type(e) == "table" and type(e.main) == "table" and e.main.data
-                    if type(name) == "string" and type(main) == "string" and main ~= "" then
-                        local short = SF.Short(main)
-                        if short ~= "" and SF.Key(short) ~= SF.Key(name) then out[SF.Key(name)] = short end
-                    end
-                end
-            end
-        end
-    end)
-    return ok and out or {}
-end
+-- SF.GuildoMains (character -> main from the Guildo addon) is in Crafts.lua.
 
 local function RequestRoster()
     if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster()
@@ -595,6 +624,8 @@ function SF.FinishRoster()
     else
         SF.Print(("Guild roster exported: %d characters. /reload so the uploader sends it, or copy the code."):format(count))
     end
+    if SF.BuildCrafts then pcall(SF.BuildCrafts) end
+    if SF.BuildGRM then pcall(SF.BuildGRM) end
     if SF.ShowRoster then SF.ShowRoster() end
     SF.Changed()
 end
@@ -835,6 +866,7 @@ SF.eventFrame = frame
 local function Register(event) pcall(frame.RegisterEvent, frame, event) end
 Register("ADDON_LOADED")
 Register("PLAYER_LOGIN")
+Register("PLAYER_LOGOUT")
 Register("GROUP_ROSTER_UPDATE")
 Register("RAID_ROSTER_UPDATE")
 Register("PARTY_MEMBERS_CHANGED")
@@ -843,10 +875,32 @@ Register("ENCOUNTER_END")
 Register("BOSS_KILL")
 Register("GUILD_ROSTER_UPDATE")
 Register("CHAT_MSG_LOOT")
+Register("GUILDBANKFRAME_OPENED")                -- guild vault (older clients)
+Register("GUILDBANKFRAME_CLOSED")
+Register("PLAYER_INTERACTION_MANAGER_FRAME_SHOW") -- guild vault (newer clients)
+Register("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+Register("GUILDBANKLOG_UPDATE")
+Register("GUILDBANKBAGSLOTS_CHANGED")
 
 -- Optional: after a boss kill, offer to save (a /reload makes WoW write the raid log to disk).
 local lastBossPrompt = 0
 StaticPopupDialogs = StaticPopupDialogs or {}
+StaticPopupDialogs.SHADOWFORGED_CLEAR = {
+    text = "Clear the SF Invite List and this raid's attendance from the window?\n"
+        .. "(Raids already saved for the uploader stay saved.)",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function() SF.Clear() end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+StaticPopupDialogs.SHADOWFORGED_RAIDOVER = {
+    text = "Raid over. Attendance is saved and the uploader sends it when you log out.\n"
+        .. "Send it now? (This reloads your UI. It takes a few seconds.)",
+    button1 = "Save and upload",
+    button2 = "Later",
+    OnAccept = function() ReloadUI() end,
+    timeout = 120, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
 StaticPopupDialogs.SHADOWFORGED_SAVE = {
     text = "Boss down! Save the attendance log to disk now?\n(This reloads your UI. It takes a few seconds.)",
     button1 = "Save now",
@@ -880,32 +934,47 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         SF.wasInGroup = SF.InGroup()
         if SF.SetupUI then SF.SetupUI() end
         SF.UpdateStatuses()
+        SF.CheckAutoTrack()
         SF.Changed()
+    elseif event == "PLAYER_LOGOUT" then
+        if db and SF.BuildCrafts then pcall(SF.BuildCrafts) end      -- Guildo crafters, saved for the uploader
+        if db and SF.BuildGRM then pcall(SF.BuildGRM) end            -- GRM guild history, saved for the uploader
     elseif event == "ENCOUNTER_END" then
         local name, _, _, success = ...                         -- args: encounterID, name, difficulty, size, success
-        if success == 1 then SF.OnBossDown(name) end
+        if success == 1 then SF.OnBossDown(name); SF.RecordBoss(name) end
         if db then SF.OnBossKill(success == 1) end
     elseif event == "BOSS_KILL" then
         SF.OnBossDown((...))                                    -- args: encounterID, name
+        SF.RecordBoss((...))
         if db then SF.OnBossKill(true) end
     elseif event == "CHAT_MSG_LOOT" then
         if db and arg1 then SF.OnLoot(arg1) end
     elseif event == "GUILD_ROSTER_UPDATE" then
         if rosterWait and GetTime() - rosterWait.at > 0.2 then SF.FinishRoster() end
+    elseif event == "GUILDBANKFRAME_OPENED" or event == "GUILDBANKFRAME_CLOSED"
+        or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+        local banker = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker or 10
+        local opened = event == "GUILDBANKFRAME_OPENED" or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+        if event:find("^GUILDBANK") or arg1 == banker then
+            if db and opened and not SF.bankOpen then SF.OnBankOpened()
+            elseif db and not opened and SF.bankOpen then SF.OnBankClosed() end
+        end
+    elseif event == "GUILDBANKLOG_UPDATE" or event == "GUILDBANKBAGSLOTS_CHANGED" then
+        SF.BankDataArrived()
     elseif event == "CHAT_MSG_SYSTEM" then
         if db and db.invite and arg1 then SF.OnSystemMessage(arg1) end
     elseif db then  -- roster changed
         SF.Sample()
         SF.UpdateStatuses()
         local inGroup = SF.InGroup()
-        -- You left the raid, or it disbanded, while tracking: stop and show the attendance code to copy.
+        -- You left the raid, or it disbanded, while tracking: stop. The uploader sends it; no code to copy.
         if SF.wasInGroup and not inGroup and db.att and db.att.tracking then
-            SF.StopTracking()
+            SF.StopTracking("ended")
             wantRaid = false
             wipe(queue)
-            if SF.ShowExport then SF.ShowExport() end
         end
         SF.wasInGroup = inGroup
+        SF.CheckAutoTrack()
         SF.Changed()
     end
 end)
@@ -916,6 +985,7 @@ frame:SetScript("OnUpdate", function(_, elapsed)
     ProcessQueue()
     ProcessGroups()
     if rosterWait and GetTime() - rosterWait.at >= ROSTER_WAIT then SF.FinishRoster() end
+    SF.BankTick()
     sinceSample = sinceSample + elapsed
     if sinceSample >= SAMPLE_EVERY then
         sinceSample = 0
@@ -942,8 +1012,19 @@ SlashCmdList.SHADOWFORGED = function(msg)
         SF.InviteAll()
     elseif cmd == "start" then
         SF.StartTracking()
-    elseif cmd == "stop" then
+    elseif cmd == "stop" or cmd == "end" then
         SF.StopTracking()
+    elseif cmd == "autotrack" then
+        db.options.autoTrack = db.options.autoTrack == false
+        SF.Print(db.options.autoTrack and "Attendance tracking starts by itself when you lead or assist a raid."
+            or "Attendance tracking no longer starts by itself. Press Start tracking in the window when you want it.")
+        if db.options.autoTrack then SF.CheckAutoTrack() end
+        SF.Changed()
+    elseif cmd == "endprompt" then
+        db.options.endPrompt = db.options.endPrompt == false
+        SF.Print(db.options.endPrompt and "When a raid ends you'll be offered to save and upload right away."
+            or "No popup when a raid ends. The uploader sends attendance when you log out.")
+        SF.Changed()
     elseif cmd == "export" then
         if SF.ShowExport then SF.ShowExport() end
     elseif cmd == "clear" then
@@ -965,15 +1046,26 @@ SlashCmdList.SHADOWFORGED = function(msg)
         SF.Changed()
     elseif cmd == "roster" then
         SF.ExportRoster()
+    elseif cmd == "grm" then
+        SF.GRMCommand()
+    elseif cmd == "crafts" then
+        SF.CraftsCommand()
     elseif cmd == "loot" then
         SF.ShowLoot()
     elseif cmd == "lootblues" then
         db.options.lootBlues = not db.options.lootBlues
         SF.Print(db.options.lootBlues and "Logging blue (rare) items as well as epics." or "Logging epic and better items only.")
         SF.Changed()
+    elseif cmd == "bankauto" then
+        db.options.bankAuto = db.options.bankAuto == false
+        SF.Print(db.options.bankAuto and "The guild bank log is read each time you open the guild vault (officers)."
+            or "The guild bank log is no longer read when you open the vault. /sfi bankauto turns it back on.")
+        SF.Changed()
+    elseif cmd == "bankcheck" then
+        SF.BankCheck()
     elseif cmd == "minimap" then
         if SF.ToggleMinimap then SF.ToggleMinimap() end
     else
-        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi stop, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi loot, /sfi lootblues, /sfi minimap")
+        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi end, /sfi autotrack, /sfi endprompt, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi crafts, /sfi grm, /sfi loot, /sfi lootblues, /sfi bankauto, /sfi bankcheck, /sfi minimap")
     end
 end

@@ -1,4 +1,40 @@
-# Shadowforged Raid Tools
+# Shadowforged Companion
+
+## 1.7.3
+- New name: **Shadowforged Companion** (was Shadowforged Raid Tools), since it now does much more than raids. Only the name changed: the folder is still `Shadowforged`, your settings, logs and minimap position carry over, and the CurseForge app keeps updating it.
+- The addon list, window title and minimap tooltip show the new name.
+
+## 1.7.2
+- GRM guild history (officers): if Guild Roster Manager is installed, logging out saves its join dates, rank history, alt groups and guild event log (joins, leaves, kicks, promotions and demotions, with who did them), and the Shadowforged uploader sends them. Shadowbot shows them on the officers' roster page on event.shadowforged.gg, and uses GRM's alt groups when it matches characters to Discord members.
+- Only names, ranks, classes, dates, alt groups and who did what are read. GRM's notes, zones, last-online times, birthdays, professions and everything else are never read or sent.
+- `/sfi grm` builds it right away and says how many members it found.
+
+## 1.7.1
+- Attendance is automatic. Tracking starts by itself when you're raid leader or assistant in a raid (no SF Invite List needed), and stops by itself when the raid disbands or you leave it. **End raid** stops it early.
+- No more code box when the raid ends. A popup offers **Save and upload** (reloads your UI), or the Shadowforged uploader sends it when you log out. Shadowbot matches the raid to the event that started nearest it.
+- Boss kills are logged, with who was there for each one.
+- **Export attendance** still gives the code, for anyone without the uploader.
+- **Clear** no longer needs Shift: a normal click asks "Are you sure?" first.
+- The window shows the addon's version in small text at the bottom right.
+- `/sfi autotrack` turns the automatic start off or on; `/sfi endprompt` turns the end-of-raid popup off or on; `/sfi end` ends the raid.
+
+## 1.7.0
+- Guildo crafters (officers): if the Guildo addon is installed, logging out saves the professions, known recipes and mains Guildo has for everyone in the guild, and the Shadowforged uploader sends them. Shadowbot's crafter directory can then answer "who can make Flask of the Titans?" in Discord (🔎 Find a recipe) and on event.shadowforged.gg/crafters.
+- Only main, class, level, professions and recipes are read. Gear, bags, gold, the bank ledger, buffs and locations in Guildo are never read or sent.
+- Fixes Guildo's duplicated names: Guildo adds another "-" to a name each time it syncs, so the same character can appear dozens of times with different mains. The newest copy now wins, for the guild roster export too, and realm suffixes are dropped.
+- `/sfi crafts` builds it right away and says how many characters it found.
+
+## 1.6.2
+- Guild bank: no buttons. The log is read automatically when an officer opens the guild vault, and the Shadowforged uploader sends it. Removed Scan guild bank, Copy code and `/sfi bank`.
+
+## 1.6.1
+- Guild bank: entries the game only dates in days ("3 days ago") no longer show up twice when the vault is read again later.
+
+## 1.6.0
+- Guild bank log for officers: when an officer opens the guild vault, the addon reads every tab's item log, the gold log, what's in each tab and the gold balance. The game only shows the last 25 entries per tab, so each visit adds the new ones to what was kept.
+- The uploader sends it after a /reload, and Shadowbot shows it on the new **Guild bank** page on event.shadowforged.gg (officers only): who deposited or withdrew what, gold in and out, per-player totals and what's in the vault now.
+- `/sfi bankauto` (turn the automatic read off or on), `/sfi bankcheck` (checks the game has the guild bank functions).
+- Includes the 1.5.1 fix (Codec.lua and LibDeflate are in the release).
 
 ## 1.5.1
 - Fix: Export guild roster, Export attendance and pasted SF Invite Lists did nothing (hidden error "attempt to call a nil value"). Releases 1.3.0 to 1.5.0 were missing the code-packing files (Codec.lua and LibDeflate). They're included again.
