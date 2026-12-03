@@ -1,5 +1,10 @@
 # Shadowforged Raid Tools
 
+## 1.5.0
+- Gargul soft reserves: if you use Gargul with a softres.it list, the loot log now includes who soft-reserved what. Shadowbot shows which reserves were won, next to the loot, in Discord and on event.shadowforged.gg.
+- Gargul awards: items Gargul awarded are marked SR or off spec, and an item the master looter picked up and traded goes to the player Gargul awarded it to.
+- Nothing changes if you don't use Gargul.
+
 ## 1.4.0
 - Loot log: while attendance is tracked, every epic (or better) item someone in the raid receives is logged with the boss it dropped from. Tick **Blues too** (or `/sfi lootblues`) to log rare items as well.
 - The loot log is saved with the raid log, so the Shadowforged uploader sends it to Shadowbot after a /reload. Shadowbot posts it under the raid in Discord and shows loot history next to attendance on event.shadowforged.gg.

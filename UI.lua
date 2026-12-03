@@ -347,7 +347,8 @@ local function CreateMain()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Loot log")
         GameTooltip:AddLine("While attendance is tracked, every epic (and blue, if ticked) that someone in the raid "
-            .. "receives is logged with the boss it dropped from. The uploader sends it to Shadowbot, where it shows "
+            .. "receives is logged with the boss it dropped from, plus Gargul's soft reserves and SR / off-spec awards if you use Gargul. "
+            .. "The uploader sends it to Shadowbot, where it shows "
             .. "next to attendance on event.shadowforged.gg. Click to list it and copy the code.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -442,8 +443,10 @@ function SF.Refresh()
     main.savePrompt:SetChecked(db and db.options and db.options.savePrompt or false)
     main.lootBlues:SetChecked(db and db.options and db.options.lootBlues or false)
     local nLoot = #SF.LootList()
-    main.lootInfo:SetText(nLoot > 0 and ("%d item%s this raid"):format(nLoot, nLoot == 1 and "" or "s")
-        or "|cff9d9d9dNo loot yet|r")
+    local entry = SF.CurrentLog()
+    local nSR = entry and entry.softres and #entry.softres.rows or 0
+    main.lootInfo:SetText((nLoot > 0 and ("%d item%s"):format(nLoot, nLoot == 1 and "" or "s") or "|cff9d9d9dNo loot yet|r")
+        .. (nSR > 0 and (", %d SRs"):format(nSR) or ""))
     local officer = SF.IsGuildOfficer()
     main.roster:SetEnabled(officer and not SF.RosterPending())
     main.roster:SetText(SF.RosterPending() and "Reading..." or "Export guild roster")

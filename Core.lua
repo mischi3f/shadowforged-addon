@@ -450,6 +450,7 @@ function SF.Sample()
     local entry = SF.CurrentLog()
     if entry then
         entry.code, entry.updated = SF.BuildCode(), t
+        SF.RefreshLoot()
         if t - (a.lastSnap or 0) >= SNAPSHOT_EVERY then
             a.lastSnap = t
             local here = {}
@@ -604,8 +605,11 @@ function SF.RosterPending() return rosterWait ~= nil end
 -- While attendance is tracked, every item someone in the raid receives (epic and better by default, blues too if you
 -- tick the box) is saved with the boss it came from. It lives in the raid log next to the attendance code, so the
 -- uploader sends it to Shadowbot, which shows loot history next to attendance on event.shadowforged.gg.
--- Payload: "L\t<event id>\t<log id>\t<raid started>\t<logged by>" then
---          "<time>\t<winner>\t<item id>\t<item name>\t<quality>\t<boss>"
+-- Payload: "L\t<event id>\t<log id>\t<raid started>\t<logged by>\t<softres.it id>" then
+--          "<time>\t<winner>\t<item id>\t<item name>\t<quality>\t<boss>\t<flags sr,os>\t<awarded to>"
+--          and, if Gargul has a soft-reserve list loaded, one line per reserve:
+--          "R\t<character>\t<item id>\t<item name>\t<times reserved>\t<plus ones>\t<note>"
+-- Gargul's award history (if it's installed) marks items won as SR or off spec, and who they were awarded to.
 local MAX_LOOT = 400
 local BOSS_WINDOW = 900        -- loot within 15 minutes of a kill counts as that boss's
 local QUALITY_BY_COLOUR = { ff9d9d9d = 0, ffffffff = 1, ff1eff00 = 2, ff0070dd = 3, ffa335ee = 4, ffff8000 = 5,
@@ -666,16 +670,114 @@ function SF.LootList()
     return entry and entry.loot and entry.loot.items or {}
 end
 
+-- ---- Gargul (soft reserves and awards), read from its saved data; Gargul runs fine without us and vice versa
+local function Gargul()
+    return type(GargulDB) == "table" and GargulDB or nil
+end
+
+-- Gargul's soft-reserve list: { id = softres.it id, rows = { {name, id, item, count, plusOnes, note}, ... } } or nil
+function SF.GargulSoftRes()
+    local out
+    pcall(function()
+        local sr = Gargul() and GargulDB.SoftRes
+        if type(sr) ~= "table" or type(sr.SoftReserves) ~= "table" then return end
+        local meta = type(sr.MetaData) == "table" and sr.MetaData or {}
+        local rows = {}
+        for _, entry in pairs(sr.SoftReserves) do
+            if type(entry) == "table" and type(entry.name) == "string" and type(entry.Items) == "table" then
+                local counts, order = {}, {}
+                for _, itemID in pairs(entry.Items) do
+                    itemID = tonumber(itemID)
+                    if itemID and itemID > 0 then
+                        if not counts[itemID] then order[#order + 1] = itemID end
+                        counts[itemID] = (counts[itemID] or 0) + 1
+                    end
+                end
+                for _, itemID in ipairs(order) do
+                    local name = GetItemInfo and GetItemInfo(itemID)
+                    rows[#rows + 1] = { name = SF.Short(entry.name), id = itemID, item = type(name) == "string" and name or "",
+                                        count = counts[itemID], plusOnes = tonumber(entry.plusOnes) or 0,
+                                        note = type(entry.note) == "string" and entry.note or "" }
+                end
+            end
+        end
+        if #rows > 0 then out = { id = tostring(meta.id or ""), rows = rows } end
+    end)
+    return out
+end
+
+-- Gargul's awards since a time: list of { t, id, to, sr, os }
+function SF.GargulAwards(since)
+    local out = {}
+    pcall(function()
+        local hist = Gargul() and GargulDB.AwardHistory
+        if type(hist) ~= "table" then return end
+        for _, a in pairs(hist) do
+            local t = type(a) == "table" and tonumber(a.timestamp)
+            if t and t >= (since or 0) and tonumber(a.itemID) and type(a.awardedTo) == "string" then
+                out[#out + 1] = { t = t, id = tonumber(a.itemID), to = SF.Short(a.awardedTo), sr = a.SR and true or false,
+                                  os = a.OS and true or false }
+            end
+        end
+    end)
+    table.sort(out, function(x, y) return x.t < y.t end)
+    return out
+end
+
+local AWARD_WINDOW = 600   -- a Gargul award this close to the drop is the same item
+
+-- Match each logged item with a Gargul award of the same item (winner first), so it gets SR / off-spec flags
+-- and, when the master looter picked it up and traded it, the real winner.
+local function AwardFor(it, awards, used)
+    local best
+    for i, a in ipairs(awards) do
+        if not used[i] and a.id == it.id and math.abs(a.t - it.t) <= AWARD_WINDOW then
+            if SF.SameName(a.to, it.name) then best = i break end
+            best = best or i
+        end
+    end
+    if best then used[best] = true return awards[best] end
+end
+
 function SF.BuildLootCode(entry)
-    local items = entry and entry.loot and entry.loot.items
-    if not items or #items == 0 then return nil end
+    if not entry then return nil end
+    local items = entry.loot and entry.loot.items or {}
+    local sr = entry.softres
+    if #items == 0 and not (sr and #sr.rows > 0) then return nil end
     local lines = { table.concat({ "L", entry.eventId and tostring(entry.eventId) or "", Clean(entry.id),
-        tostring(entry.started or ""), Clean(UnitName("player")) }, "\t") }
+        tostring(entry.started or ""), Clean(UnitName("player")), Clean(sr and sr.id) }, "\t") }
+    local awards, used = SF.GargulAwards((entry.started or 0) - AWARD_WINDOW), {}
     for _, it in ipairs(items) do
+        local a = AwardFor(it, awards, used)
+        local flags = {}
+        if a and a.sr then flags[#flags + 1] = "sr" end
+        if a and a.os then flags[#flags + 1] = "os" end
         lines[#lines + 1] = table.concat({ tostring(it.t), Clean(it.name), tostring(it.id), Clean(it.item),
-            tostring(it.q or ""), Clean(it.boss) }, "\t")
+            tostring(it.q or ""), Clean(it.boss), table.concat(flags, ","), Clean(a and a.to) }, "\t")
+    end
+    for _, r in ipairs(sr and sr.rows or {}) do
+        lines[#lines + 1] = table.concat({ "R", Clean(r.name), tostring(r.id), Clean(r.item), tostring(r.count),
+            tostring(r.plusOnes or 0), Clean(r.note) }, "\t")
     end
     return SF.Encode(table.concat(lines, "\n"))
+end
+
+-- Take Gargul's current soft reserves and awards into the raid log; rebuild the code only when something changed.
+function SF.RefreshLoot()
+    local entry = SF.CurrentLog()
+    if not entry then return end
+    local sr = SF.GargulSoftRes()
+    if sr then entry.softres = sr end
+    local items = entry.loot and entry.loot.items or {}
+    local sig = ("%d:%d:%s:%d"):format(#items, entry.softres and #entry.softres.rows or 0,
+        entry.softres and entry.softres.id or "", #SF.GargulAwards((entry.started or 0) - AWARD_WINDOW))
+    if sig == entry.lootSig and (entry.loot and entry.loot.code) then return end
+    entry.lootSig = sig
+    local code = SF.BuildLootCode(entry)
+    if code then
+        entry.loot = entry.loot or { items = {} }
+        entry.loot.code = code
+    end
 end
 
 function SF.OnBossDown(name)
@@ -696,16 +798,21 @@ function SF.OnLoot(msg)
     local items = entry.loot.items
     items[#items + 1] = { t = t, name = winner, id = id, item = item, q = quality, boss = boss }
     while #items > MAX_LOOT do table.remove(items, 1) end
-    entry.loot.code = SF.BuildLootCode(entry)
+    entry.lootSig = nil
+    SF.RefreshLoot()
     SF.Changed()
 end
 
 function SF.ShowLoot()
     local entry = SF.CurrentLog()
+    if entry then SF.RefreshLoot() end
     local items = SF.LootList()
-    if #items == 0 or not entry or not entry.loot.code then
+    if not entry or not (entry.loot and entry.loot.code) then
         SF.Print("No loot logged in this raid yet. Loot is logged while attendance is tracked.")
         return
+    end
+    if entry.softres then
+        SF.Print(("Gargul soft reserves included: %d."):format(#entry.softres.rows))
     end
     SF.Print(("Loot this raid (%d):"):format(#items))
     for i = math.max(1, #items - 14), #items do
