@@ -120,7 +120,7 @@ function SF.ShowRoster()
         return
     end
     SF.ShowCode(r.code, "Guild roster: press Ctrl+C to copy",
-        "The uploader sends it after /reload. Or paste it at event.shadowforged.gg/roster")
+        "The uploader sends it after /reload. Or paste it at shadowforged.gg/roster")
 end
 
 function SF.ShowExport()
@@ -259,7 +259,7 @@ local function CreateMain()
     f.groups:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Raid groups")
-        GameTooltip:AddLine("Moves everyone into the raid group set in the group planner on event.shadowforged.gg. "
+        GameTooltip:AddLine("Moves everyone into the raid group set in the group planner on shadowforged.gg. "
             .. "You need to be raid leader or assistant. Waits until combat ends.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -359,7 +359,7 @@ local function CreateMain()
         GameTooltip:AddLine("While attendance is tracked, every epic (and blue, if ticked) that someone in the raid "
             .. "receives is logged with the boss it dropped from, plus Gargul's soft reserves and SR / off-spec awards if you use Gargul. "
             .. "The uploader sends it to Shadowbot, where it shows "
-            .. "next to attendance on event.shadowforged.gg. Click to list it and copy the code.", 1, 1, 1, true)
+            .. "next to attendance on shadowforged.gg. Click to list it and copy the code.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     f.loot:SetScript("OnLeave", function() GameTooltip:Hide() end)

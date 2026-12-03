@@ -1,5 +1,5 @@
 -- Crafters from Guildo: professions, recipes and mains that guild members share through the Guildo addon, for the
--- crafter directory on event.shadowforged.gg ("who can make Flask of the Titans?").
+-- crafter directory on shadowforged.gg ("who can make Flask of the Titans?").
 -- Guildo keeps everything it hears in GuildoDB. This reads only each character's main, class, level, professions and
 -- known recipes. Gear, bags, gold, the bank ledger and locations are never read.
 -- Guildo adds another "-" to a name every time it syncs ("Tzili Chaosstorm-----"), so the same character shows up
@@ -11,6 +11,8 @@
 --          "P\t<name>\t<profession>\t<skill>\t<max>"
 --          "S\t<name>\t<profession>\t<spell id>,<spell id>,..."       recipes the character knows
 --          "N\t<spell id>\t<recipe name>\t<item id>"                   names for the recipes in this part
+--          "R\t<spell id>\t<item id>:<count>,..."                    each recipe's reagents (from Guildo)
+--          "I\t<item id>\t<item name>"                               reagent names the game has cached
 local ADDON, SF = ...
 
 local MAX_CODE = 55000         -- the website takes uploads up to 60,000 characters
@@ -126,7 +128,15 @@ local function CharacterLines(c)
                 id = tonumber(id)
                 if id then
                     ids[#ids + 1] = id
-                    spells[id] = type(r) == "table" and tonumber(r.o) or spells[id] or false
+                    local o = type(r) == "table" and tonumber(r.o) or nil
+                    local reagents = {}      -- Guildo keeps them as { item, count, item, count, ... }
+                    local rr = type(r) == "table" and type(r.r) == "table" and r.r or {}
+                    for i = 1, 16, 2 do
+                        local item, count = tonumber(rr[i]), tonumber(rr[i + 1]) or 1
+                        if not item then break end
+                        reagents[#reagents + 1] = item .. ":" .. count
+                    end
+                    if not spells[id] or o then spells[id] = { o = o, r = reagents } end
                 end
             end
             if #ids > 0 then
@@ -149,12 +159,25 @@ local function BuildPart(head, chars)
     local ids = {}
     for id in pairs(spells) do ids[#ids + 1] = id end
     table.sort(ids)
+    local reagentIds = {}
     for _, id in ipairs(ids) do
-        local item = spells[id] or nil
+        local sp = spells[id]
+        local item = sp.o
         local name = SpellName(id) or ItemName(item)
         if name then
             lines[#lines + 1] = table.concat({ "N", tostring(id), Clean(name), tostring(item or "") }, "\t")
+            if #sp.r > 0 then
+                lines[#lines + 1] = table.concat({ "R", tostring(id), table.concat(sp.r, ",") }, "\t")
+                for _, r in ipairs(sp.r) do reagentIds[tonumber(r:match("^(%d+)"))] = true end
+            end
         end
+    end
+    local items = {}
+    for item in pairs(reagentIds) do items[#items + 1] = item end
+    table.sort(items)
+    for _, item in ipairs(items) do
+        local name = ItemName(item)
+        if name then lines[#lines + 1] = table.concat({ "I", tostring(item), Clean(name) }, "\t") end
     end
     return SF.Encode(table.concat(lines, "\n"))
 end

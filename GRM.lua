@@ -1,5 +1,5 @@
 -- Guild history from Guild Roster Manager (GRM): join dates, rank history, alt groups and the guild event log
--- (joins, leaves, kicks, promotions, demotions), for the officers' roster page on event.shadowforged.gg.
+-- (joins, leaves, kicks, promotions, demotions), for the officers' roster page on shadowforged.gg.
 -- GRM shares this between every guildie who runs it, so one officer's copy covers the whole guild.
 -- Only names, ranks, dates, alt groups and who did what are read. Notes, zones, last-online, birthdays, professions,
 -- gold and everything else GRM keeps are never read.

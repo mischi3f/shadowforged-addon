@@ -319,7 +319,7 @@ function SF.OnSystemMessage(msg)
 end
 
 -- ---------------------------------------------------------------- raid groups from the website
--- The SF Invite List carries each player's raid group from event.shadowforged.gg's group planner.
+-- The SF Invite List carries each player's raid group from shadowforged.gg's group planner.
 -- Moving people needs raid leader or assistant, and can't happen in combat.
 local MOVE_GAP = 1.0
 local lastMove, arranging, tries = 0, false, {}
@@ -356,7 +356,7 @@ function SF.NextMove()
 end
 
 function SF.ArrangeGroups()
-    if not SF.HasGroups() then SF.Print("This SF Invite List has no raid groups. Set them on event.shadowforged.gg first.") return end
+    if not SF.HasGroups() then SF.Print("This SF Invite List has no raid groups. Set them on shadowforged.gg first.") return end
     if not SF.InRaid() then SF.Print("Groups can be arranged once you're in a raid.") return end
     if not SF.CanInvite() then SF.Print("You need to be the raid leader or an assistant to move people.") return end
     arranging, tries = true, {}
@@ -635,7 +635,7 @@ function SF.RosterPending() return rosterWait ~= nil end
 -- ---------------------------------------------------------------- loot log
 -- While attendance is tracked, every item someone in the raid receives (epic and better by default, blues too if you
 -- tick the box) is saved with the boss it came from. It lives in the raid log next to the attendance code, so the
--- uploader sends it to Shadowbot, which shows loot history next to attendance on event.shadowforged.gg.
+-- uploader sends it to Shadowbot, which shows loot history next to attendance on shadowforged.gg.
 -- Payload: "L\t<event id>\t<log id>\t<raid started>\t<logged by>\t<softres.it id>" then
 --          "<time>\t<winner>\t<item id>\t<item name>\t<quality>\t<boss>\t<flags sr,os>\t<awarded to>"
 --          and, if Gargul has a soft-reserve list loaded, one line per reserve:
@@ -852,7 +852,7 @@ function SF.ShowLoot()
     end
     if SF.ShowCode then
         SF.ShowCode(entry.loot.code, "Loot log: press Ctrl+C to copy",
-            "The uploader sends it after /reload. Or paste it at event.shadowforged.gg/loot")
+            "The uploader sends it after /reload. Or paste it at shadowforged.gg/loot")
     end
 end
 

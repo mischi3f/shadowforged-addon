@@ -1,5 +1,11 @@
 # Shadowforged Companion
 
+## 1.7.4
+- Guildo crafters now include each recipe's reagents (and the names of reagents the game has cached), so the crafters page can list reagents for WoW Forever's own recipes too.
+- Guild bank: items are sent with their quality, so the Guild bank page on shadowforged.gg shows them in their real colours (grey, white, green, blue, purple, orange).
+- The window's version label and the addon list now show the real version even when the addon is copied straight from GitHub instead of installed from a release (it used to say "vdev").
+- The Shadowforged website moved to **shadowforged.gg** (the old event.shadowforged.gg address still works and forwards there). Links and tips in the addon now show the new address.
+
 ## 1.7.3
 - New name: **Shadowforged Companion** (was Shadowforged Raid Tools), since it now does much more than raids. Only the name changed: the folder is still `Shadowforged`, your settings, logs and minimap position carry over, and the CurseForge app keeps updating it.
 - The addon list, window title and minimap tooltip show the new name.

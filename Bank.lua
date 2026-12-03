@@ -1,13 +1,13 @@
 -- Guild bank log: what went in and out of the guild vault (items and gold), and what's in it now, for the
--- Guild bank page on event.shadowforged.gg.
+-- Guild bank page on shadowforged.gg.
 -- When a guild officer opens the vault, the addon asks the server for every tab's log, the gold log and each tab's
 -- contents, then keeps the entries in ShadowforgedDB.bank. The game only shows the last 25 entries per tab, so each
 -- visit adds the new ones to what was kept before; the website keeps the full history.
 -- The uploader sends the saved code when WoW saves (log out, exit or /reload).
 -- Payload: "B\t<guild>\t<scanned at>\t<scanned by>\t<gold in copper>\t<tabs>" then
 --          "T\t<tab>\t<tab name>"                                               one per tab you can see
---          "I\t<tab>\t<item id>\t<item name>\t<count>"                          what's in each tab now
---          "X\t<tab>\t<time>\t<type>\t<who>\t<item id>\t<item name>\t<count>\t<to tab>\t<precision>"   item log
+--          "I\t<tab>\t<item id>\t<item name>\t<count>\t<quality>"              what's in each tab now
+--          "X\t<tab>\t<time>\t<type>\t<who>\t<item id>\t<item name>\t<count>\t<to tab>\t<precision>\t<quality>"   item log
 --          "M\t<time>\t<type>\t<who>\t<copper>\t<precision>"                                 gold log
 -- Times are the game's "x hours ago" (or "x days ago") turned into a date; <precision> is how rough, in seconds.
 local ADDON, SF = ...
@@ -49,11 +49,21 @@ local function Ago(now, y, m, d, h)
     return t - 182 * 86400, 365 * 86400
 end
 
+local QUALITY_BY_COLOUR = { ff9d9d9d = 0, ffffffff = 1, ff1eff00 = 2, ff0070dd = 3, ffa335ee = 4, ffff8000 = 5,
+                            ffe6cc80 = 6, ff00ccff = 7 }
+
+-- (item id, name, quality 0-7 or nil). Quality from the game's item info, else the link's colour.
 local function ItemFromLink(link)
-    if type(link) ~= "string" then return 0, "" end
+    if type(link) ~= "string" then return 0, "", nil end
     local id = tonumber(link:match("item:(%d+)")) or 0
     local name = link:match("%[(.-)%]") or ""
-    return id, name
+    local quality
+    if GetItemInfo then
+        local ok, _, _, q = pcall(GetItemInfo, link)
+        if ok and type(q) == "number" then quality = q end
+    end
+    if not quality then quality = QUALITY_BY_COLOUR[(link:match("|c(%x%x%x%x%x%x%x%x)") or ""):lower()] end
+    return id, name, quality
 end
 
 local function ItemSig(e) return table.concat({ e.type or "", SF.Key(e.who or ""), e.id or 0, e.count or 0, e.to or 0 }, "|") end
@@ -82,6 +92,7 @@ function SF.BankMerge(stored, window, money, now)
         if best then
             used[best] = true
             if (w.g or 3600) < (best.g or 3600) then best.t, best.g = w.t, w.g end   -- a closer time this visit
+            if best.q == nil then best.q = w.q end
         else
             w.n = #stored + 1
             stored[#stored + 1] = w
@@ -115,10 +126,10 @@ local function ReadItemLog(tab, now)
     for i = 1, (ok and tonumber(n) or 0) do
         local ok2, kind, who, link, count, tab1, tab2, y, m, d, h = pcall(GetGuildBankTransaction, tab, i)
         if ok2 and kind then
-            local id, name = ItemFromLink(link)
+            local id, name, q = ItemFromLink(link)
             local to = (kind == "move" and tonumber(tab2)) or 0
             local t, g = Ago(now, y, m, d, h)
-            out[#out + 1] = { t = t, g = g, type = Clean(kind), who = Clean(who or "?"), id = id,
+            out[#out + 1] = { t = t, g = g, q = q, type = Clean(kind), who = Clean(who or "?"), id = id,
                               item = Clean(name), count = tonumber(count) or 1, to = to, n = i }
         end
     end
@@ -148,10 +159,10 @@ local function ReadContents(tab)
         if ok and link then
             local _, count = nil, 1
             if GetGuildBankItemInfo then _, count = GetGuildBankItemInfo(tab, slot) end
-            local id, name = ItemFromLink(link)
+            local id, name, q = ItemFromLink(link)
             local key = id > 0 and id or name
             if not items[key] then
-                items[key] = { id = id, item = Clean(name), count = 0 }
+                items[key] = { id = id, item = Clean(name), count = 0, q = q }
                 order[#order + 1] = items[key]
             end
             items[key].count = items[key].count + (tonumber(count) or 1)
@@ -167,14 +178,16 @@ function SF.BuildBankCode(b, limit)
     for i, tab in ipairs(b.tabs or {}) do
         lines[#lines + 1] = table.concat({ "T", tostring(tab.tab or i), Clean(tab.name) }, "\t")
         for _, it in ipairs(tab.items or {}) do
-            lines[#lines + 1] = table.concat({ "I", tostring(tab.tab or i), tostring(it.id), Clean(it.item), tostring(it.count) }, "\t")
+            lines[#lines + 1] = table.concat({ "I", tostring(tab.tab or i), tostring(it.id), Clean(it.item), tostring(it.count),
+                                               it.q and tostring(it.q) or "" }, "\t")
         end
     end
     for tab, log in pairs(b.logs or {}) do
         for i = math.max(1, #log - limit + 1), #log do
             local e = log[i]
             lines[#lines + 1] = table.concat({ "X", tostring(tab), tostring(e.t), e.type, Clean(e.who), tostring(e.id or 0),
-                                               Clean(e.item), tostring(e.count or 1), tostring(e.to or 0), tostring(e.g or 3600) }, "\t")
+                                               Clean(e.item), tostring(e.count or 1), tostring(e.to or 0), tostring(e.g or 3600),
+                                               e.q and tostring(e.q) or "" }, "\t")
         end
     end
     local money = b.money or {}
