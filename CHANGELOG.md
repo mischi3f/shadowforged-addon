@@ -1,5 +1,8 @@
 # Shadowforged Raid Tools
 
+## 1.5.1
+- Fix: Export guild roster, Export attendance and pasted SF Invite Lists did nothing (hidden error "attempt to call a nil value"). Releases 1.3.0 to 1.5.0 were missing the code-packing files (Codec.lua and LibDeflate). They're included again.
+
 ## 1.5.0
 - Gargul soft reserves: if you use Gargul with a softres.it list, the loot log now includes who soft-reserved what. Shadowbot shows which reserves were won, next to the loot, in Discord and on event.shadowforged.gg.
 - Gargul awards: items Gargul awarded are marked SR or off spec, and an item the master looter picked up and traded goes to the player Gargul awarded it to.
