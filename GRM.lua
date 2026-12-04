@@ -3,7 +3,7 @@
 -- GRM shares this between every guildie who runs it, so one officer's copy covers the whole guild.
 -- Only names, ranks, dates, alt groups and who did what are read. Notes, zones, last-online, birthdays, professions,
 -- gold and everything else GRM keeps are never read.
--- Officers only. Built when you log out (and with /sfi grm), saved in ShadowforgedDB.grm, so the uploader sends it.
+-- Officers only. Built a little after login (and with /sfi grm), saved in ShadowforgedDB.grm, so the uploader sends it.
 -- Payload: "H\t<guild>\t<built at>\t<built by>\t<GRM version>" then
 --          "M\t<name>\t<rank>\t<class>\t<joined>\t<join verified 1/0>\t<rank since>\t<alt group>"   current members
 --          "K\t<name>\t<rank>\t<since>"                                    rank history with a known date
@@ -123,17 +123,22 @@ local function EventLines(log, lines)
     for i = 1, math.min(#found, MAX_EVENTS) do lines[#lines + 1] = found[i].line end
 end
 
+-- Split the lines into codes that each fit the upload limit. Usually everything fits in one. When it doesn't,
+-- the size of that first try says how many pieces are needed, so each piece is compressed about once (halving
+-- again and again recompressed everything each time, which made logging out slow for a big guild).
 local function Split(head, body, out)
-    local code = SF.Encode(head .. "\n" .. table.concat(body, "\n"))
+    local code = SF.Encode(head .. "\n" .. table.concat(body, "\n"), SF.BULK)
     if #code <= MAX_CODE or #body <= 1 then
         out[#out + 1] = { code = code }
         return
     end
-    local half = math.floor(#body / 2)
-    local a, b = {}, {}
-    for i, l in ipairs(body) do if i <= half then a[#a + 1] = l else b[#b + 1] = l end end
-    Split(head, a, out)
-    Split(head, b, out)
+    local pieces = math.min(#body, math.max(2, math.ceil(#code / (MAX_CODE * 0.8))))
+    local per = math.ceil(#body / pieces)
+    for first = 1, #body, per do
+        local piece = {}
+        for i = first, math.min(first + per - 1, #body) do piece[#piece + 1] = body[i] end
+        Split(head, piece, out)
+    end
 end
 
 -- Build (or keep) the GRM codes. Returns members included, or nil and why not.

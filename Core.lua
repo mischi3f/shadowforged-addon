@@ -861,6 +861,28 @@ function SF.Changed()
     if SF.OnChanged then SF.OnChanged() end
 end
 
+-- Runs fn safely. An error is passed to the game's error handler (BugSack, /console scriptErrors 1) the first
+-- time, then the same error is kept quiet for a minute, so a fault in an event or a timer can never flood the UI
+-- with errors ("There are too many errors in your UI") or stop the rest of the addon.
+local QUIET_FOR = 60
+local reported = {}
+function SF.Safe(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if ok then return end
+    err = tostring(err)
+    local t = GetTime()
+    if reported[err] and t - reported[err] < QUIET_FOR then return end
+    reported[err] = t
+    local handler = geterrorhandler and geterrorhandler()
+    if handler then handler("Shadowforged Companion: " .. err) end
+end
+
+-- Crafters (Guildo) and guild history (GRM) for the uploader are built once a little after login, out of combat,
+-- not when you log out. What Guildo and GRM learn during a session goes up after the next login (or /sfi crafts,
+-- /sfi grm right away).
+local EXPORTS_AFTER = 45
+local exportsAt
+
 local frame = CreateFrame("Frame")
 SF.eventFrame = frame
 local function Register(event) pcall(frame.RegisterEvent, frame, event) end
@@ -884,8 +906,11 @@ Register("GUILDBANKBAGSLOTS_CHANGED")
 
 -- Optional: after a boss kill, offer to save (a /reload makes WoW write the raid log to disk).
 local lastBossPrompt = 0
-StaticPopupDialogs = StaticPopupDialogs or {}
-StaticPopupDialogs.SHADOWFORGED_CLEAR = {
+-- Never assign StaticPopupDialogs itself (not even "= StaticPopupDialogs or {}"): rewriting a Blizzard global taints it,
+-- and the Escape key's game menu then can't call protected functions ("AddOn 'Shadowforged' tried to call the
+-- protected function 'SpellStopCasting()'"). Adding our own entries to it is fine.
+local Dialogs = StaticPopupDialogs or {}
+Dialogs.SHADOWFORGED_CLEAR = {
     text = "Clear the SF Invite List and this raid's attendance from the window?\n"
         .. "(Raids already saved for the uploader stay saved.)",
     button1 = YES or "Yes",
@@ -893,7 +918,7 @@ StaticPopupDialogs.SHADOWFORGED_CLEAR = {
     OnAccept = function() SF.Clear() end,
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
-StaticPopupDialogs.SHADOWFORGED_RAIDOVER = {
+Dialogs.SHADOWFORGED_RAIDOVER = {
     text = "Raid over. Attendance is saved and the uploader sends it when you log out.\n"
         .. "Send it now? (This reloads your UI. It takes a few seconds.)",
     button1 = "Save and upload",
@@ -901,7 +926,7 @@ StaticPopupDialogs.SHADOWFORGED_RAIDOVER = {
     OnAccept = function() ReloadUI() end,
     timeout = 120, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
-StaticPopupDialogs.SHADOWFORGED_SAVE = {
+Dialogs.SHADOWFORGED_SAVE = {
     text = "Boss down! Save the attendance log to disk now?\n(This reloads your UI. It takes a few seconds.)",
     button1 = "Save now",
     button2 = "Not now",
@@ -921,7 +946,7 @@ function SF.OnBossKill(success)
     end
 end
 
-frame:SetScript("OnEvent", function(_, event, arg1, ...)
+local function OnEvent(event, arg1, ...)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         ShadowforgedDB = ShadowforgedDB or {}
         db = ShadowforgedDB
@@ -936,9 +961,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         SF.UpdateStatuses()
         SF.CheckAutoTrack()
         SF.Changed()
+        exportsAt = GetTime() + EXPORTS_AFTER
     elseif event == "PLAYER_LOGOUT" then
-        if db and SF.BuildCrafts then pcall(SF.BuildCrafts) end      -- Guildo crafters, saved for the uploader
-        if db and SF.BuildGRM then pcall(SF.BuildGRM) end            -- GRM guild history, saved for the uploader
+        -- Nothing heavy here: compressing a big guild's crafters and history while the game is closing could stall
+        -- logging out for many seconds. They're built a little after login instead (see EXPORTS_AFTER).
+        if SF.TitanDefaults then pcall(SF.TitanDefaults) end
     elseif event == "ENCOUNTER_END" then
         local name, _, _, success = ...                         -- args: encounterID, name, difficulty, size, success
         if success == 1 then SF.OnBossDown(name); SF.RecordBoss(name) end
@@ -977,11 +1004,17 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         SF.CheckAutoTrack()
         SF.Changed()
     end
-end)
+end
+frame:SetScript("OnEvent", function(_, event, ...) SF.Safe(OnEvent, event, ...) end)
 
-local sinceSample, sinceRefresh = 0, 0
-frame:SetScript("OnUpdate", function(_, elapsed)
+local sinceSample = 0
+local function OnUpdate(elapsed)
     if not db then return end
+    if exportsAt and GetTime() >= exportsAt and not (InCombatLockdown and InCombatLockdown()) then
+        exportsAt = nil
+        if SF.BuildCrafts then pcall(SF.BuildCrafts) end
+        if SF.BuildGRM then pcall(SF.BuildGRM) end
+    end
     ProcessQueue()
     ProcessGroups()
     if rosterWait and GetTime() - rosterWait.at >= ROSTER_WAIT then SF.FinishRoster() end
@@ -993,7 +1026,8 @@ frame:SetScript("OnUpdate", function(_, elapsed)
         SF.UpdateStatuses()
         SF.Changed()
     end
-end)
+end
+frame:SetScript("OnUpdate", function(_, elapsed) SF.Safe(OnUpdate, elapsed) end)
 
 -- ---------------------------------------------------------------- slash command
 SLASH_SHADOWFORGED1, SLASH_SHADOWFORGED2 = "/sfi", "/shadowforged"

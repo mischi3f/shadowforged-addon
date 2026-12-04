@@ -1,5 +1,13 @@
 # Shadowforged Companion
 
+## 1.7.6
+- Titan Panel: the one-time "crest only, on the right" setup now happens as you log out, and the addon no longer calls Titan's own layout functions. Changing Titan's settings during play could get Titan's next move of the action bars blamed on Shadowforged ("tried to call the protected function 'MainActionBar:SetPointBase()'").
+
+## 1.7.5
+- Fixed "AddOn 'Shadowforged' tried to call the protected function 'SpellStopCasting()'" when pressing Escape. The addon rewrote one of the game's own tables (the popup list) while loading, which "tainted" it, so the game blamed Shadowforged and blocked protected actions that read it (the Escape menu, popups, logging out). It now only adds its own popups to that table.
+- Logging out is quick again. Guildo crafters and GRM guild history used to be packed up while the game was closing, and for a big guild that could take many seconds (it squeezed the same data several times over). They're now built once, 45 seconds after you log in (out of combat), with faster compression and each code packed about once. What Guildo and GRM learn during a session goes up after your next login, or right away with /sfi crafts and /sfi grm.
+- Safety net: if anything in the addon ever fails while it runs (an event or its once-a-frame timer), the error is reported once and then kept quiet for a minute, instead of repeating every frame. A fault in Shadowforged Companion can no longer cause "There are too many errors in your UI". BugSack and /console scriptErrors 1 still show the first report.
+
 ## 1.7.4
 - Guildo crafters now include each recipe's reagents (and the names of reagents the game has cached), so the crafters page can list reagents for WoW Forever's own recipes too.
 - Guild bank: items are sent with their quality, so the Guild bank page on shadowforged.gg shows them in their real colours (grey, white, green, blue, purple, orange).

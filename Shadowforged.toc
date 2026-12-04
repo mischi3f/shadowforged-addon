@@ -2,7 +2,7 @@
 ## Title: |cffc8a24aShadowforged|r Companion
 ## Notes: The Shadowforged guild's in-game companion to Shadowbot: one-paste raid invites, automatic attendance and loot tracking, guild bank logs, and crafter and roster sync with Discord.
 ## Author: Shadowforged
-## Version: 1.7.4
+## Version: 1.7.6
 ## X-Curse-Project-ID: 1847091
 ## IconTexture: Interface\AddOns\Shadowforged\Media\icon
 ## SavedVariables: ShadowforgedDB

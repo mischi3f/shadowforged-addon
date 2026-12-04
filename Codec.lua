@@ -45,8 +45,11 @@ local function Deflate()
     return LibStub and LibStub("LibDeflate", true) or _G.LibDeflate
 end
 
-function SF.Encode(payload)
-    return "!SF:" .. b64encode(Deflate():CompressDeflate(payload, { level = 9 }))
+-- level: 9 (smallest, slowest) for the short codes people paste. The big exports the uploader sends (crafters, GRM,
+-- guild bank) use SF.BULK: about a quarter of the time for a few percent more size, so logging out stays quick.
+SF.BULK = 5
+function SF.Encode(payload, level)
+    return "!SF:" .. b64encode(Deflate():CompressDeflate(payload, { level = level or 9 }))
 end
 
 -- Find a "!SF:" code in pasted text and return its payload (nil if there isn't a valid one).

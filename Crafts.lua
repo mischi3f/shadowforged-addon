@@ -4,7 +4,7 @@
 -- known recipes. Gear, bags, gold, the bank ledger and locations are never read.
 -- Guildo adds another "-" to a name every time it syncs ("Tzili Chaosstorm-----"), so the same character shows up
 -- under many keys; the newest copy of each part wins. Realm suffixes ("-CAMWOWUS2Realm2PvP") are dropped too.
--- Officers only. Built when you log out (and after a guild roster export), saved in ShadowforgedDB.crafts, so the
+-- Officers only. Built a little after login (and after a guild roster export), saved in ShadowforgedDB.crafts, so the
 -- uploader sends it. Big guilds are split into several codes so each fits the website's upload limit.
 -- Payload: "G\t<guild>\t<newest change>\t<built by>" then
 --          "C\t<name>\t<main>\t<class>\t<level>\t<changed>"           one per character
@@ -179,21 +179,25 @@ local function BuildPart(head, chars)
         local name = ItemName(item)
         if name then lines[#lines + 1] = table.concat({ "I", tostring(item), Clean(name) }, "\t") end
     end
-    return SF.Encode(table.concat(lines, "\n"))
+    return SF.Encode(table.concat(lines, "\n"), SF.BULK)
 end
 
--- Split the characters into codes that each fit the upload limit.
+-- Split the characters into codes that each fit the upload limit. Usually everything fits in one. When it doesn't,
+-- the size of that first try says how many pieces are needed, so each piece is compressed about once (halving
+-- again and again recompressed everything each time, which made logging out slow for a big guild).
 local function Split(head, chars, out)
     local code = BuildPart(head, chars)
     if #code <= MAX_CODE or #chars <= 1 then
         out[#out + 1] = { code = code }
         return
     end
-    local half = math.floor(#chars / 2)
-    local a, b = {}, {}
-    for i, c in ipairs(chars) do if i <= half then a[#a + 1] = c else b[#b + 1] = c end end
-    Split(head, a, out)
-    Split(head, b, out)
+    local pieces = math.min(#chars, math.max(2, math.ceil(#code / (MAX_CODE * 0.8))))
+    local per = math.ceil(#chars / pieces)
+    for first = 1, #chars, per do
+        local piece = {}
+        for i = first, math.min(first + per - 1, #chars) do piece[#piece + 1] = chars[i] end
+        Split(head, piece, out)
+    end
 end
 
 -- Build (or keep) the crafters codes. Returns characters included, or nil and why not.

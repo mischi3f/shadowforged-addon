@@ -26,9 +26,9 @@ Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/
   (Officers, Members, Whelp) in step with guild ranks.
 - **Guild bank log.** Opening the guild vault reads its item and gold logs and what's in each tab. The full history
   is on the Guild bank page on shadowforged.gg.
-- **Crafters (needs Guildo).** Logging out saves the professions, recipes and mains Guildo knows, so Shadowbot can
+- **Crafters (needs Guildo).** Shortly after you log in, the addon saves the professions, recipes and mains Guildo knows, so Shadowbot can
   answer "who can make Flask of the Titans?" in Discord and on shadowforged.gg/crafters.
-- **Guild history (needs Guild Roster Manager).** Logging out saves GRM's join dates, rank history, alt groups and
+- **Guild history (needs Guild Roster Manager).** Shortly after you log in, the addon saves GRM's join dates, rank history, alt groups and
   guild event log, shown on the officers' roster page.
 
 The Shadowforged uploader (Windows, installed from the website's Guild bank page) sends all of this after a /reload

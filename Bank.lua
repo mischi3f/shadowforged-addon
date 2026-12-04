@@ -195,7 +195,7 @@ function SF.BuildBankCode(b, limit)
         local e = money[i]
         lines[#lines + 1] = table.concat({ "M", tostring(e.t), e.type, Clean(e.who), tostring(e.amount or 0), tostring(e.g or 3600) }, "\t")
     end
-    return SF.Encode(table.concat(lines, "\n"))
+    return SF.Encode(table.concat(lines, "\n"), SF.BULK)
 end
 
 -- Reads everything the server sent and saves it with the new log entries added.

@@ -533,36 +533,26 @@ function SF.SetupUI()
     })
     local icon = LibStub("LibDBIcon-1.0", true)
     if icon then icon:Register("Shadowforged", SF.ldb, SF.DB().minimap) end
-    SF.TitanDefaults()
 end
 
--- Titan Panel shows a launcher's label by default. Once per character (Titan's settings are per character),
--- turn the label off so only the crest shows, on the right side. After that, the player's own choices stay.
+-- Titan Panel shows a launcher's label by default. Once per character (Titan's settings are per character), turn the
+-- label off so only the crest shows, on the right side. After that, the player's own choices stay.
+-- This is only done as you log out, and never by calling Titan's own functions: Titan moves Blizzard's bars, and
+-- settings an addon changes during play are "tainted", so Titan's next layout would be blamed on Shadowforged
+-- ("AddOn 'Shadowforged' tried to call the protected function 'MainActionBar:SetPointBase()'"). Saved settings are
+-- loaded clean at the next login, so the crest-only look shows from then on.
 function SF.TitanDefaults()
     local db = SF.DB()
-    if not TitanGetVar or not TitanSetVar then return end
+    if not db or not TitanGetVar or not TitanSetVar then return end
     local who = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
     if type(db.titanDefaults) ~= "table" then db.titanDefaults = {} end
     if db.titanDefaults[who] then return end
-    local tries, waited = 0, 0
-    local f = CreateFrame("Frame")
-    f:SetScript("OnUpdate", function(self, elapsed)
-        waited = waited + elapsed
-        if waited < 1 then return end
-        waited, tries = 0, tries + 1
-        if TitanGetVar("Shadowforged", "ShowIcon") ~= nil then   -- Titan has registered us
-            TitanSetVar("Shadowforged", "ShowIcon", true)
-            TitanSetVar("Shadowforged", "ShowLabelText", false)
-            TitanSetVar("Shadowforged", "ShowRegularText", false)
-            TitanSetVar("Shadowforged", "DisplayOnRightSide", true)
-            if TitanPanel_InitPanelButtons then pcall(TitanPanel_InitPanelButtons) end
-            if TitanPanelButton_UpdateButton then pcall(TitanPanelButton_UpdateButton, "Shadowforged") end
-            db.titanDefaults[who] = true
-            self:SetScript("OnUpdate", nil)
-        elseif tries >= 30 then
-            self:SetScript("OnUpdate", nil)
-        end
-    end)
+    if TitanGetVar("Shadowforged", "ShowIcon") == nil then return end   -- Titan hasn't registered us (yet)
+    TitanSetVar("Shadowforged", "ShowIcon", true)
+    TitanSetVar("Shadowforged", "ShowLabelText", false)
+    TitanSetVar("Shadowforged", "ShowRegularText", false)
+    TitanSetVar("Shadowforged", "DisplayOnRightSide", true)
+    db.titanDefaults[who] = true
 end
 
 function SF.ToggleMinimap()
