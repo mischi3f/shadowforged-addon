@@ -20,14 +20,19 @@ Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/
   copy the code and press **📥 Upload attendance** in Discord.
 - **Loot.** While attendance is tracked, every epic is logged with who won it and from which boss, including Gargul
   awards and soft reserves. Shadowbot shows it under the raid in Discord and on shadowforged.gg/loot.
+- **Your recipes in the crafter directory (no Guildo needed).** Open each of your profession
+  windows once (and again after learning new recipes). The Companion records your professions and recipes and quietly
+  passes them to guild officers' Companions, so you show up on shadowforged.gg/crafters. Only professions, skill
+  levels and recipes are shared. `/sfi recipes` shows what's recorded; `/sfi recipesync` turns sharing off or on.
 
 ## For officers
-- **Guild roster sync.** **Export guild roster** sends members and ranks to Shadowbot, which keeps Discord roles
-  (Officers, Members, Whelp) in step with guild ranks.
+- **Guild roster sync.** Shortly after an officer logs in, the addon reads the guild's members and ranks, and the
+  uploader sends them to Shadowbot, which keeps Discord roles (Officers, Veteran, Members, Initiate) in step with guild
+  ranks. **Export guild roster** sends it right away; `/sfi rosterauto` turns the automatic export off or on.
 - **Guild bank log.** Opening the guild vault reads its item and gold logs and what's in each tab. The full history
   is on the Guild bank page on shadowforged.gg.
-- **Crafters (needs Guildo).** Shortly after you log in, the addon saves the professions, recipes and mains Guildo knows, so Shadowbot can
-  answer "who can make Flask of the Titans?" in Discord and on shadowforged.gg/crafters.
+- **Crafters.** Shortly after you log in, the addon saves the professions, recipes and mains Guildo knows, plus the
+  recipes guild members' Companions have shared with you, so Shadowbot can answer "who can make Flask of the Titans?" in Discord and on shadowforged.gg/crafters.
 - **Guild history (needs Guild Roster Manager).** Shortly after you log in, the addon saves GRM's join dates, rank history, alt groups and
   guild event log, shown on the officers' roster page.
 
@@ -36,7 +41,7 @@ or logout. Nothing private is ever read or sent: no bags, no personal gold, no l
 
 ## Slash commands
 `/sfi` opens the window. Also: `invite`, `groups`, `autogroups`, `start`, `end`, `autotrack`, `endprompt`,
-`export`, `save`, `saveprompt`, `clear`, `roster`, `crafts`, `grm`, `loot`, `lootblues`, `bankauto`, `bankcheck`,
+`export`, `save`, `saveprompt`, `clear`, `roster`, `rosterauto`, `crafts`, `recipes`, `recipesync`, `grm`, `loot`, `lootblues`, `bankauto`, `bankcheck`,
 `minimap`.
 
 ## Install

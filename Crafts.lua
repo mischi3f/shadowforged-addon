@@ -4,6 +4,7 @@
 -- known recipes. Gear, bags, gold, the bank ledger and locations are never read.
 -- Guildo adds another "-" to a name every time it syncs ("Tzili Chaosstorm-----"), so the same character shows up
 -- under many keys; the newest copy of each part wins. Realm suffixes ("-CAMWOWUS2Realm2PvP") are dropped too.
+-- Members' own recipes recorded by the Companion (Recipes.lua, for players without Guildo) are added in.
 -- Officers only. Built a little after login (and after a guild roster export), saved in ShadowforgedDB.crafts, so the
 -- uploader sends it. Big guilds are split into several codes so each fits the website's upload limit.
 -- Payload: "G\t<guild>\t<newest change>\t<built by>" then
@@ -16,6 +17,7 @@
 local ADDON, SF = ...
 
 local MAX_CODE = 55000         -- the website takes uploads up to 60,000 characters
+local FORMAT = "c3"            -- bump when BuildCrafts output changes for the same data
 
 local function Clean(text)
     return (tostring(text or ""):gsub("[\t\r\n,]+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -43,8 +45,22 @@ function SF.GuildoCharacters(guildName)
                         local k = SF.Key(short)
                         local c = out[k] or { name = short }
                         out[k] = c
-                        for _, part in ipairs({ "main", "profile", "profs", "recipes" }) do
+                        for _, part in ipairs({ "main", "profile", "profs" }) do
                             c[part] = Newer(c[part], e[part])
+                        end
+                        -- Recipes are merged per profession: a newer copy can hold only the profession whose
+                        -- window was open when it synced, which used to hide the character's other recipes.
+                        local r = e.recipes
+                        if type(r) == "table" and type(r.data) == "table" then
+                            local rt = tonumber(r.t) or 0
+                            c.recipeParts = c.recipeParts or {}
+                            for prof, list in pairs(r.data) do
+                                local have = c.recipeParts[prof]
+                                if type(prof) == "string" and type(list) == "table" and next(list) ~= nil
+                                    and (not have or rt > have.t) then
+                                    c.recipeParts[prof] = { t = rt, data = list }
+                                end
+                            end
                         end
                     end
                 end
@@ -53,6 +69,27 @@ function SF.GuildoCharacters(guildName)
     end)
     if not ok then return {} end
     for _, c in pairs(out) do
+        if c.recipeParts then
+            -- Only professions the character still has (from the newest profession list), when Guildo has one.
+            local still
+            local profs = type(c.profs) == "table" and type(c.profs.data) == "table" and c.profs.data or nil
+            if profs then
+                still = {}
+                for _, row in pairs(profs) do
+                    if type(row) == "table" and type(row[1]) == "string" then still[row[1]] = true end
+                end
+                if next(still) == nil then still = nil end
+            end
+            local data, rt = {}, 0
+            for prof, part in pairs(c.recipeParts) do
+                if not still or still[prof] then
+                    data[prof] = part.data
+                    rt = math.max(rt, part.t)
+                end
+            end
+            c.recipes = { t = rt, data = data }
+            c.recipeParts = nil
+        end
         local t = 0
         for _, part in ipairs({ "main", "profile", "profs", "recipes" }) do
             t = math.max(t, type(c[part]) == "table" and tonumber(c[part].t) or 0)
@@ -60,6 +97,51 @@ function SF.GuildoCharacters(guildName)
         c.t = t
     end
     return out
+end
+
+-- Adds the recipes guild members' Companions recorded (Recipes.lua) to Guildo's characters. Guildo's own tables are
+-- never changed: merged recipe lists are new tables. Per profession, the newer skill level wins; recipes are combined.
+function SF.MergeCompanionCrafts(found, companion)
+    for k, cc in pairs(companion or {}) do
+        local c = found[k]
+        if not c then
+            c = { name = cc.name, profile = cc.profile, profs = cc.profs, recipes = { t = 0, data = {} }, t = cc.t }
+            found[k] = c
+        else
+            local gp = type(c.profile) == "table" and c.profile or nil
+            if cc.profile and cc.profile.data.class and (not gp or (cc.profile.t or 0) > (tonumber(gp.t) or 0)) then
+                c.profile = cc.profile
+            end
+            local rows, gt = {}, type(c.profs) == "table" and tonumber(c.profs.t) or 0
+            local byName = {}
+            for _, row in pairs(type(c.profs) == "table" and type(c.profs.data) == "table" and c.profs.data or {}) do
+                if type(row) == "table" and type(row[1]) == "string" then
+                    rows[#rows + 1] = row; byName[row[1]] = #rows
+                end
+            end
+            for _, row in ipairs(cc.profs.data) do
+                local i = byName[row[1]]
+                if not i then rows[#rows + 1] = row
+                elseif (row.t or 0) > gt then rows[i] = row end
+            end
+            c.profs = { t = math.max(gt, cc.profs.t or 0), data = rows }
+            c.t = math.max(tonumber(c.t) or 0, cc.t or 0)
+            local old = type(c.recipes) == "table" and type(c.recipes.data) == "table" and c.recipes.data or {}
+            local data = {}
+            for prof, list in pairs(old) do data[prof] = list end
+            c.recipes = { t = math.max(type(c.recipes) == "table" and tonumber(c.recipes.t) or 0, cc.t or 0), data = data }
+        end
+        for prof, part in pairs(cc.recipeParts or {}) do
+            local have = c.recipes.data[prof]
+            local list = {}
+            for id, r in pairs(type(have) == "table" and have or {}) do list[id] = r end
+            for id, r in pairs(part.data) do
+                if list[id] == nil and list[tostring(id)] == nil then list[id] = r end
+            end
+            c.recipes.data[prof] = list
+        end
+    end
+    return found
 end
 
 -- Character -> main, from Guildo (newest copy wins when Guildo has the same character more than once).
@@ -208,19 +290,25 @@ function SF.BuildCrafts(force)
     if not db then return nil, "Not loaded yet." end
     local guildName = GetGuildInfo and GetGuildInfo("player") or ""
     local found = SF.GuildoCharacters(guildName)
-    if not next(found) then return nil, "No Guildo data for this guild (is Guildo installed and enabled?)." end
+    if SF.CompanionCharacters then SF.MergeCompanionCrafts(found, SF.CompanionCharacters(guildName)) end
+    if not next(found) then
+        return nil, "No crafters yet: nobody's recipes have reached you through Guildo or the Companion."
+    end
     local members = GuildMembers()
-    local chars, newest = {}, 0
+    local chars, newest, recipeCount = {}, 0, 0
     for k, c in pairs(found) do
         if not members or members[k] then
             local lines, spells = CharacterLines(c)
+            for _ in pairs(spells) do recipeCount = recipeCount + 1 end
             chars[#chars + 1] = { name = c.name, lines = lines, spells = spells }
             newest = math.max(newest, c.t or 0)
         end
     end
     if #chars == 0 then return nil, "None of Guildo's characters are in the guild now." end
     table.sort(chars, function(a, b) return a.name:lower() < b.name:lower() end)
-    local sig = table.concat({ guildName, tostring(newest), tostring(#chars) }, "|")
+    -- FORMAT changes whenever the addon builds the code differently, so an update never keeps a code an older
+    -- version built from the same data (1.7.7's recipe fix didn't reach the site until Guildo had something new).
+    local sig = table.concat({ FORMAT, guildName, tostring(newest), tostring(#chars), tostring(recipeCount) }, "|")
     if not force and db.crafts and db.crafts.sig == sig then return #chars end
     local head = { guild = guildName, newest = newest, by = UnitName("player") }
     local parts = {}

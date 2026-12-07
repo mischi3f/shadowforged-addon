@@ -1,5 +1,27 @@
 # Shadowforged Companion
 
+## 1.7.11
+- Crafters (officers): when recipes have changed, taking a flight path rebuilds the crafters list right away instead of waiting the usual 2 quiet minutes, since a short pause doesn't matter mid-flight. The uploader still sends it after your next /reload or logout.
+
+## 1.7.10
+- Crafters: after updating the addon, the crafters list for the website is always rebuilt. Before, if Guildo had nothing new since the last build, the addon kept the list an older version had built, so fixes (like 1.7.7's missing professions) never reached shadowforged.gg.
+- Your own recipes are now recorded from your profession windows even when Guildo is installed, and added to what Guildo has. Guildo was losing whole professions for some characters (Engineering, Cooking and First Aid on Toros Barov). Open each profession window once to fill them in.
+
+## 1.7.9
+- Recipes without Guildo: if Guildo isn't installed, the Companion records your own professions and recipes (with reagents) when you open a profession window. Open each profession once, and again after learning new recipes. If Guildo is installed, Guildo keeps doing it and the Companion leaves it alone.
+- Recipe sharing: Companions in the guild pass these recipes to officers' Companions, the way Guildo syncs, so they reach the crafter directory through the officers' uploader even if only one officer uploads. Officers also pass what they hold to each other, so data reaches an officer who wasn't online at the time. Messages are paced so nobody gets disconnected for chat spam.
+- Clean data, learning from Guildo: one entry per character (no realm or "-" suffixes, ever), recipes are only ever added (a window with collapsed sections or a filter can't wipe the rest), each profession keeps its own time so a newer copy of one profession never hides another, dates come from the server clock and future dates are pulled back, everything received is checked (names, professions, ids, sizes), nobody can overwrite your own characters, and copies nobody has updated in 120 days are dropped. Viewing someone else's profession link is never recorded as yours.
+- Only professions, skill levels and recipes are recorded or shared. Never bags, bank, gold, gear or location.
+- `/sfi recipes` shows what's recorded (and, for officers, how many guildmates' characters they hold); `/sfi recipesync` turns sharing off or on.
+
+## 1.7.8
+- Guild roster (officers): no more pressing **Export guild roster**. About 45 seconds after an officer logs in (out of combat), the addon reads the whole guild by itself, quietly, and the Shadowforged uploader sends it after your next /reload or when you log out. Discord roles then follow guild ranks without anyone remembering the button.
+- If the guild hasn't changed since the last export (same members, ranks, levels and notes), the old one is kept, so Shadowbot isn't sent the same roster again. A read where the server hadn't sent every member yet never replaces a full one.
+- The button stays, for sending it right away. The window shows when the roster was last read, with "(auto)" when the automatic export is on. `/sfi rosterauto` turns it off or on.
+
+## 1.7.7
+- Crafters: a character's recipes no longer go missing when Guildo has a newer copy that only holds one profession. Recipes are now combined per profession (newest copy of each), so Engineering, Cooking and First Aid show next to Mining. Professions the character has dropped are left out.
+
 ## 1.7.6
 - Titan Panel: the one-time "crest only, on the right" setup now happens as you log out, and the addon no longer calls Titan's own layout functions. Changing Titan's settings during play could get Titan's next move of the action bars blamed on Shadowforged ("tried to call the protected function 'MainActionBar:SetPointBase()'").
 

@@ -388,7 +388,9 @@ local function CreateMain()
         GameTooltip:AddLine("Guild roster")
         GameTooltip:AddLine("Sends the guild's members and ranks to Shadowbot, so Discord roles follow guild ranks "
             .. "(officers review the changes). Includes offline members, notes, and mains set in Guildo. "
-            .. "The uploader sends it after a /reload, or copy the code.", 1, 1, 1, true)
+            .. "Officers' addons export it by themselves a little after logging in, so you only need this button "
+            .. "to send it right away. The uploader sends it after a /reload or when you log out, or copy the code.",
+            1, 1, 1, true)
         if not SF.IsGuildOfficer() then GameTooltip:AddLine("Only guild officers can export it.", 1, 0.3, 0.3, true) end
         GameTooltip:Show()
     end)
@@ -472,7 +474,9 @@ function SF.Refresh()
     local r = db and db.roster
     main.rosterCopy:SetEnabled(r ~= nil and r.code ~= nil)
     if r and r.exported then
-        main.rosterInfo:SetText(("%d characters, %s"):format(r.count or 0, date and date("%b %d %H:%M", r.exported) or ""))
+        local seen = math.max(r.exported, r.checked or 0)
+        main.rosterInfo:SetText(("%d characters, %s%s"):format(r.count or 0, date and date("%b %d %H:%M", seen) or "",
+            db.options.rosterAuto ~= false and officer and " (auto)" or ""))
     else
         main.rosterInfo:SetText(officer and "" or "|cff9d9d9dOfficers only|r")
     end

@@ -550,6 +550,8 @@ function SF.DB() return db end
 -- ---------------------------------------------------------------- guild roster (officers)
 -- "Export guild roster" reads the whole guild (offline members too) into a code for Shadowbot, which matches it to
 -- Discord so roles follow guild ranks. Saved in ShadowforgedDB.roster, so the uploader sends it after a /reload.
+-- Officers also export it by themselves a little after each login (see EXPORTS_AFTER; /sfi rosterauto turns it off).
+-- An automatic export that finds the same members as last time keeps the old code, so Shadowbot isn't sent it again.
 -- Payload: "R\t<guild>\t<members>\t<time>\t<exported by>" then
 --          "<name>\t<rank>\t<rank index>\t<level>\t<class>\t<days offline>\t<note>\t<officer note>\t<main>"
 -- <main> comes from the Guildo addon if it's installed (players set their main there).
@@ -597,28 +599,52 @@ function SF.BuildRosterCode()
             count = count + 1
         end
     end
-    return SF.Encode(table.concat(lines, "\n")), count, total
+    -- Everything but the header line (which holds the time): the same members, ranks and notes give the same sig.
+    local sig = table.concat(lines, "\n", 2)
+    return SF.Encode(table.concat(lines, "\n")), count, total, sig
 end
 
-function SF.ExportRoster()
-    if not (IsInGuild and IsInGuild()) then SF.Print("You're not in a guild.") return end
-    if not SF.IsGuildOfficer() then SF.Print("Only guild officers can export the guild roster.") return end
+-- auto: the quiet export after login. No chat unless something needs the officer's attention.
+function SF.ExportRoster(auto)
+    if not (IsInGuild and IsInGuild()) then if not auto then SF.Print("You're not in a guild.") end return end
+    if not SF.IsGuildOfficer() then
+        if not auto then SF.Print("Only guild officers can export the guild roster.") end
+        return
+    end
     if rosterWait then return end
     local showOffline = GetGuildRosterShowOffline and GetGuildRosterShowOffline()
     if SetGuildRosterShowOffline then SetGuildRosterShowOffline(true) end   -- offline members count too
-    rosterWait = { showOffline = showOffline, at = GetTime() }
+    rosterWait = { showOffline = showOffline, at = GetTime(), auto = auto }
     RequestRoster()
-    SF.Print("Reading the guild roster...")
+    if not auto then SF.Print("Reading the guild roster...") end
+    SF.Changed()
 end
 
 function SF.FinishRoster()
     local w = rosterWait
     if not w then return end
     rosterWait = nil
-    local code, count, total = SF.BuildRosterCode()
+    local code, count, total, sig = SF.BuildRosterCode()
     if w.showOffline == false and SetGuildRosterShowOffline then SetGuildRosterShowOffline(false) end
-    if count == 0 then SF.Print("The guild roster came back empty. Open the guild window once, then try again.") return end
-    db.roster = { code = code, exported = time(), count = count, total = total }
+    if count == 0 then
+        if not w.auto then SF.Print("The guild roster came back empty. Open the guild window once, then try again.") end
+        SF.Changed()
+        return
+    end
+    if w.auto then
+        -- A partial read (the server hadn't sent everyone yet) never replaces a full one, and an unchanged roster
+        -- keeps its old code so the uploader doesn't send Shadowbot the same thing again.
+        local old = db.roster
+        if total > count or (old and old.sig == sig) then
+            if old then old.checked = time() end
+            SF.Changed()
+            return
+        end
+        db.roster = { code = code, exported = time(), count = count, total = total, sig = sig, auto = true }
+        SF.Changed()
+        return
+    end
+    db.roster = { code = code, exported = time(), count = count, total = total, sig = sig }
     if total > count then
         SF.Print(("Only %d of %d members came through. Tick Show Offline Members in the guild window and export again."):format(count, total))
     else
@@ -877,11 +903,12 @@ function SF.Safe(fn, ...)
     if handler then handler("Shadowforged Companion: " .. err) end
 end
 
--- Crafters (Guildo) and guild history (GRM) for the uploader are built once a little after login, out of combat,
--- not when you log out. What Guildo and GRM learn during a session goes up after the next login (or /sfi crafts,
+-- Crafters (Guildo), guild history (GRM) and the guild roster for the uploader are built once a little after login,
+-- out of combat, not when you log out. What Guildo and GRM learn during a session goes up after the next login (or /sfi crafts,
 -- /sfi grm right away).
 local EXPORTS_AFTER = 45
 local exportsAt
+function SF.ScheduleExports(after) exportsAt = GetTime() + (after or EXPORTS_AFTER) end
 
 local frame = CreateFrame("Frame")
 SF.eventFrame = frame
@@ -903,6 +930,10 @@ Register("PLAYER_INTERACTION_MANAGER_FRAME_SHOW") -- guild vault (newer clients)
 Register("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 Register("GUILDBANKLOG_UPDATE")
 Register("GUILDBANKBAGSLOTS_CHANGED")
+-- Recipes.lua: profession windows (only read when Guildo isn't loaded) and the guild recipe sync
+local RECIPE_EVENTS = { CHAT_MSG_ADDON = true, TRADE_SKILL_SHOW = true, TRADE_SKILL_UPDATE = true,
+    TRADE_SKILL_LIST_UPDATE = true, CRAFT_SHOW = true, CRAFT_UPDATE = true, SKILL_LINES_CHANGED = true }
+for event in pairs(RECIPE_EVENTS) do Register(event) end
 
 -- Optional: after a boss kill, offer to save (a /reload makes WoW write the raid log to disk).
 local lastBossPrompt = 0
@@ -961,7 +992,10 @@ local function OnEvent(event, arg1, ...)
         SF.UpdateStatuses()
         SF.CheckAutoTrack()
         SF.Changed()
-        exportsAt = GetTime() + EXPORTS_AFTER
+        SF.ScheduleExports()
+        if SF.RecipesLogin then SF.RecipesLogin() end
+    elseif RECIPE_EVENTS[event] then
+        if db and SF.RecipesEvent then SF.RecipesEvent(event, arg1, ...) end
     elseif event == "PLAYER_LOGOUT" then
         -- Nothing heavy here: compressing a big guild's crafters and history while the game is closing could stall
         -- logging out for many seconds. They're built a little after login instead (see EXPORTS_AFTER).
@@ -1012,13 +1046,16 @@ local function OnUpdate(elapsed)
     if not db then return end
     if exportsAt and GetTime() >= exportsAt and not (InCombatLockdown and InCombatLockdown()) then
         exportsAt = nil
+        if SF.ReadOwnProfessions then pcall(SF.ReadOwnProfessions) end
         if SF.BuildCrafts then pcall(SF.BuildCrafts) end
         if SF.BuildGRM then pcall(SF.BuildGRM) end
+        if db.options.rosterAuto ~= false then pcall(SF.ExportRoster, true) end
     end
     ProcessQueue()
     ProcessGroups()
     if rosterWait and GetTime() - rosterWait.at >= ROSTER_WAIT then SF.FinishRoster() end
     SF.BankTick()
+    if SF.RecipesTick then SF.RecipesTick() end
     sinceSample = sinceSample + elapsed
     if sinceSample >= SAMPLE_EVERY then
         sinceSample = 0
@@ -1080,10 +1117,21 @@ SlashCmdList.SHADOWFORGED = function(msg)
         SF.Changed()
     elseif cmd == "roster" then
         SF.ExportRoster()
+    elseif cmd == "rosterauto" then
+        db.options.rosterAuto = db.options.rosterAuto == false
+        SF.Print(db.options.rosterAuto and "The guild roster is exported by itself a little after you log in (officers)."
+            or "The guild roster is no longer exported by itself. Press Export guild roster when you want it.")
+        SF.Changed()
     elseif cmd == "grm" then
         SF.GRMCommand()
     elseif cmd == "crafts" then
         SF.CraftsCommand()
+    elseif cmd == "recipes" then
+        SF.RecipesCommand()
+    elseif cmd == "recipesync" then
+        db.options.recipeSync = db.options.recipeSync == false
+        SF.Print(db.options.recipeSync and "Sharing recipes with guild officers is on."
+            or "Sharing recipes with guild officers is off. /sfi recipesync turns it back on.")
     elseif cmd == "loot" then
         SF.ShowLoot()
     elseif cmd == "lootblues" then
@@ -1100,6 +1148,6 @@ SlashCmdList.SHADOWFORGED = function(msg)
     elseif cmd == "minimap" then
         if SF.ToggleMinimap then SF.ToggleMinimap() end
     else
-        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi end, /sfi autotrack, /sfi endprompt, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi crafts, /sfi grm, /sfi loot, /sfi lootblues, /sfi bankauto, /sfi bankcheck, /sfi minimap")
+        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi end, /sfi autotrack, /sfi endprompt, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi rosterauto, /sfi crafts, /sfi recipes, /sfi recipesync, /sfi grm, /sfi loot, /sfi lootblues, /sfi bankauto, /sfi bankcheck, /sfi minimap")
     end
 end
