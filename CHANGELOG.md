@@ -1,5 +1,10 @@
 # Shadowforged Companion
 
+## 1.7.12
+- Battlegrounds and arenas: the Companion now goes quiet as soon as you zone in. A battleground puts you in a raid, and if you happened to be its leader or an assistant the addon treated it like a guild raid: it started tracking attendance (with a chat line), logged the battleground as a raid for the uploader, could move people between raid groups, and popped up "Raid over, save and upload?" (which reloads your UI) when you left. Now, inside a battleground or arena there's no attendance, loot log, invites, group moves, popups, chat lines, recipe sharing, roster export or other background work. The window still opens if you click it.
+- It picks up again by itself when you leave. If you were tracking a guild raid and slipped into a battleground, the raid's attendance pauses and continues when you're back; time spent in the battleground isn't counted for anyone. If the raid ended while you were away, it's saved without a popup.
+- Invite all, Arrange groups and Start tracking say they can't be used in a battleground or arena instead of doing it.
+
 ## 1.7.11
 - Crafters (officers): when recipes have changed, taking a flight path rebuilds the crafters list right away instead of waiting the usual 2 quiet minutes, since a short pause doesn't matter mid-flight. The uploader still sends it after your next /reload or logout.
 

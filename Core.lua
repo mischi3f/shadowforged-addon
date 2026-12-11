@@ -70,6 +70,28 @@ function SF.InRaid()
     return (GetNumRaidMembers and GetNumRaidMembers() or 0) > 0
 end
 
+-- In a battleground or arena? Its raid is made of strangers, so it's never a guild raid.
+function SF.InPvP()
+    if IsInInstance then
+        local _, kind = IsInInstance()
+        if kind == "pvp" or kind == "arena" then return true end
+    end
+    if UnitInBattleground and UnitInBattleground("player") then return true end
+    if GetBattlefieldStatus then
+        for i = 1, (GetMaxBattlefieldID and GetMaxBattlefieldID()) or 3 do
+            if GetBattlefieldStatus(i) == "active" then return true end
+        end
+    end
+    return false
+end
+
+-- Only in a group the game made (battleground, arena, dungeon finder), not one people invited you to.
+function SF.OnlyInstanceGroup()
+    local home, inst = LE_PARTY_CATEGORY_HOME, LE_PARTY_CATEGORY_INSTANCE
+    if not (IsInGroup and home and inst) then return false end
+    return IsInGroup(inst) and not IsInGroup(home) and true or false
+end
+
 function SF.InGroup()
     if IsInGroup then return IsInGroup() and true or false end
     return SF.InRaid() or (GetNumPartyMembers and GetNumPartyMembers() or 0) > 0
@@ -219,6 +241,7 @@ end
 
 -- Invite everyone on the list who isn't in the group yet (also used for "re-invite missing").
 function SF.InviteAll()
+    if SF.InPvP() then SF.Print("No invites from a battleground or arena. Try again once you're out.") return end
     if not db.invite then SF.Print("Paste an SF Invite List first.") return end
     if not SF.CanInvite() then SF.Print("You need to be the group leader (or a raid assistant) to invite.") return end
     SF.UpdateStatuses()
@@ -356,6 +379,7 @@ function SF.NextMove()
 end
 
 function SF.ArrangeGroups()
+    if SF.InPvP() then SF.Print("Raid groups can't be arranged in a battleground or arena.") return end
     if not SF.HasGroups() then SF.Print("This SF Invite List has no raid groups. Set them on shadowforged.gg first.") return end
     if not SF.InRaid() then SF.Print("Groups can be arranged once you're in a raid.") return end
     if not SF.CanInvite() then SF.Print("You need to be the raid leader or an assistant to move people.") return end
@@ -415,6 +439,10 @@ local function Finished(a)
 end
 
 function SF.StartTracking(quiet)
+    if SF.InPvP() then
+        if not quiet then SF.Print("Attendance isn't tracked in battlegrounds or arenas.") end
+        return
+    end
     if Finished(db.att) then db.att = nil end
     if not db.att then db.att = { eventId = nil, seen = {}, total = 0 } end
     db.att.tracking, db.att.last, db.att.ended = true, time(), nil
@@ -428,7 +456,8 @@ function SF.StartTracking(quiet)
 end
 
 -- reason: "ended" (the raid disbanded or you left it) or nil (End raid button, /sfi stop).
-function SF.StopTracking(reason)
+-- noPopup: say it in chat only (used when you come back from a battleground to find the raid gone).
+function SF.StopTracking(reason, noPopup)
     if db.att and db.att.tracking then
         SF.Sample()
         db.att.tracking, db.att.ended = false, time()
@@ -438,7 +467,8 @@ function SF.StopTracking(reason)
         SF.Print((reason == "ended" and "The raid ended" or "Raid ended")
             .. ". Attendance is saved: the Shadowforged uploader sends it when you log out or /reload. "
             .. "No uploader? Press Export attendance for the code.")
-        if db.options.endPrompt ~= false and StaticPopup_Show and not (InCombatLockdown and InCombatLockdown()) then
+        if not noPopup and not SF.dormant and db.options.endPrompt ~= false and StaticPopup_Show
+            and not (InCombatLockdown and InCombatLockdown()) then
             StaticPopup_Show("SHADOWFORGED_RAIDOVER")
         end
         SF.Changed()
@@ -448,6 +478,7 @@ end
 -- Tracking starts by itself when you lead or assist a raid (turn off with /sfi autotrack).
 function SF.CheckAutoTrack()
     if not db or db.options.autoTrack == false then return end
+    if SF.dormant or SF.InPvP() or SF.OnlyInstanceGroup() then return end
     if not (SF.InGroup() and SF.InRaid()) then SF.holdAuto = nil return end
     if SF.holdAuto or (db.att and db.att.tracking) or not SF.CanInvite() then return end
     SF.StartTracking(true)
@@ -910,12 +941,66 @@ local EXPORTS_AFTER = 45
 local exportsAt
 function SF.ScheduleExports(after) exportsAt = GetTime() + (after or EXPORTS_AFTER) end
 
+-- ---------------------------------------------------------------- battlegrounds and arenas
+-- A battleground or arena puts you in a raid with strangers. None of that is a guild raid, so the addon goes quiet
+-- there: no attendance, invites, group moves, popups, chat lines, loot log, recipe sync, exports or bank reads. The
+-- window still opens if you click it. Everything picks up again a moment after you leave.
+local loginPending = false
+
+local function EnterPvP()
+    SF.dormant = true
+    local a = db.att
+    if a and a.tracking then
+        -- Tracking that began a moment ago, with no SF Invite List, started on this battleground's raid: drop it.
+        if not a.eventId and a.started and time() - a.started < 60 then
+            local entry = SF.CurrentLog()
+            for i = #db.log, 1, -1 do
+                if db.log[i] == entry then table.remove(db.log, i) end
+            end
+            db.att = nil
+        else
+            SF.Sample()               -- a guild raid: counted up to now, then paused
+        end
+    end
+    wipe(queue)
+    wantRaid, arranging = false, false
+end
+
+local function LeavePvP()
+    SF.dormant = false
+    local a = db.att
+    if a and a.tracking then a.last = time() end   -- time in the battleground isn't counted for anyone
+    if loginPending then
+        loginPending = false
+        if SF.RecipesLogin then SF.RecipesLogin() end
+    end
+    local inGroup = SF.InGroup()
+    if a and a.tracking and not inGroup then
+        SF.StopTracking("ended", true)                -- the raid ended while you were away: no popup
+    end
+    SF.wasInGroup = inGroup
+    SF.UpdateStatuses()
+    SF.CheckAutoTrack()
+    SF.Changed()
+end
+
+-- Returns true while the addon should stay quiet.
+function SF.CheckDormant()
+    if not db then return false end
+    local pvp = SF.InPvP()
+    if pvp and not SF.dormant then EnterPvP()
+    elseif not pvp and SF.dormant then LeavePvP() end
+    return SF.dormant
+end
+
 local frame = CreateFrame("Frame")
 SF.eventFrame = frame
 local function Register(event) pcall(frame.RegisterEvent, frame, event) end
 Register("ADDON_LOADED")
 Register("PLAYER_LOGIN")
 Register("PLAYER_LOGOUT")
+Register("PLAYER_ENTERING_WORLD")
+Register("ZONE_CHANGED_NEW_AREA")
 Register("GROUP_ROSTER_UPDATE")
 Register("RAID_ROSTER_UPDATE")
 Register("PARTY_MEMBERS_CHANGED")
@@ -966,7 +1051,7 @@ Dialogs.SHADOWFORGED_SAVE = {
 }
 
 function SF.OnBossKill(success)
-    if not success or not db.options.savePrompt or not (db.att and db.att.tracking) then return end
+    if SF.dormant or not success or not db.options.savePrompt or not (db.att and db.att.tracking) then return end
     if GetTime() - lastBossPrompt < 30 then return end   -- ENCOUNTER_END and BOSS_KILL both fire
     lastBossPrompt = GetTime()
     SF.Sample()
@@ -989,17 +1074,27 @@ local function OnEvent(event, arg1, ...)
     elseif event == "PLAYER_LOGIN" then
         SF.wasInGroup = SF.InGroup()
         if SF.SetupUI then SF.SetupUI() end
+        SF.ScheduleExports()                           -- runs once you're out of a battleground
+        if SF.InPvP() then                             -- logged in (or /reload) inside a battleground
+            SF.dormant, loginPending = true, true
+            wipe(queue)
+            SF.Changed()
+            return
+        end
         SF.UpdateStatuses()
         SF.CheckAutoTrack()
         SF.Changed()
-        SF.ScheduleExports()
         if SF.RecipesLogin then SF.RecipesLogin() end
-    elseif RECIPE_EVENTS[event] then
-        if db and SF.RecipesEvent then SF.RecipesEvent(event, arg1, ...) end
     elseif event == "PLAYER_LOGOUT" then
         -- Nothing heavy here: compressing a big guild's crafters and history while the game is closing could stall
         -- logging out for many seconds. They're built a little after login instead (see EXPORTS_AFTER).
         if SF.TitanDefaults then pcall(SF.TitanDefaults) end
+    elseif not db or SF.CheckDormant() then
+        return                                         -- battleground or arena: ignore everything else
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        return                                         -- only here so CheckDormant notices zoning in and out
+    elseif RECIPE_EVENTS[event] then
+        if db and SF.RecipesEvent then SF.RecipesEvent(event, arg1, ...) end
     elseif event == "ENCOUNTER_END" then
         local name, _, _, success = ...                         -- args: encounterID, name, difficulty, size, success
         if success == 1 then SF.OnBossDown(name); SF.RecordBoss(name) end
@@ -1041,9 +1136,15 @@ local function OnEvent(event, arg1, ...)
 end
 frame:SetScript("OnEvent", function(_, event, ...) SF.Safe(OnEvent, event, ...) end)
 
-local sinceSample = 0
+local sinceSample, sinceZoneCheck = 0, 0
 local function OnUpdate(elapsed)
     if not db then return end
+    sinceZoneCheck = sinceZoneCheck + elapsed
+    if sinceZoneCheck >= 1 then
+        sinceZoneCheck = 0
+        SF.CheckDormant()
+    end
+    if SF.dormant then return end
     if exportsAt and GetTime() >= exportsAt and not (InCombatLockdown and InCombatLockdown()) then
         exportsAt = nil
         if SF.ReadOwnProfessions then pcall(SF.ReadOwnProfessions) end
