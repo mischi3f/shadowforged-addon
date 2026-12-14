@@ -1,5 +1,13 @@
 # Shadowforged Companion
 
+## 1.7.13
+- Recipe sharing now works like Guildo: every Companion keeps the recipes it hears and passes them on. If Player A shares with Player B, and only Player B is ever online with an officer, the officer still gets Player A's recipes. Before, only officers kept other people's recipes, so A's never reached them.
+- Fixed: an officer's own characters (like an officer's alt) never announced their new recipes, so another officer online at the same time didn't fetch them until much later. Everyone announces their changes now.
+- Fixed: opening a profession window and finding new recipes, without a skill-up, didn't mark the character as changed, so guildmates who already had an older copy never fetched the new recipes.
+- Everything is sent once on the guild channel, so one send reaches everyone online. When someone logs in, the others offer what they hold, spread out so usually only one Companion offers each character. Paced so nobody is disconnected.
+- All Companions need 1.7.13 to share with each other (1.7.9 to 1.7.12 used a different, officers-only exchange).
+- Same data rules as before: only professions, skill levels and recipes; one entry per character; recipes only ever added; your own characters can't be overwritten; copies nobody updated in 120 days are dropped.
+
 ## 1.7.12
 - Battlegrounds and arenas: the Companion now goes quiet as soon as you zone in. A battleground puts you in a raid, and if you happened to be its leader or an assistant the addon treated it like a guild raid: it started tracking attendance (with a chat line), logged the battleground as a raid for the uploader, could move people between raid groups, and popped up "Raid over, save and upload?" (which reloads your UI) when you left. Now, inside a battleground or arena there's no attendance, loot log, invites, group moves, popups, chat lines, recipe sharing, roster export or other background work. The window still opens if you click it.
 - It picks up again by itself when you leave. If you were tracking a guild raid and slipped into a battleground, the raid's attendance pauses and continues when you're back; time spent in the battleground isn't counted for anyone. If the raid ended while you were away, it's saved without a popup.

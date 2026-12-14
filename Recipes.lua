@@ -1,6 +1,7 @@
 -- Your own recipes: the Companion records this character's own professions and recipes when a profession window is
--- open (since 1.7.10 even when Guildo is loaded too: Guildo was losing professions, see Toros Barov 2026-12-06), and shares them with guild officers who run the Companion, so they reach
--- Shadowbot's crafter directory through the officers' uploader (Crafts.lua merges them with Guildo's).
+-- open (since 1.7.10 even when Guildo is loaded too: Guildo was losing professions, see Toros Barov 2026-12-06), and
+-- shares them with every Companion in the guild, which pass them on until they reach an officer, whose uploader sends
+-- them to Shadowbot's crafter directory (Crafts.lua merges them with Guildo's).
 --
 -- Only professions, skill levels and recipes (with their reagents) are recorded or sent: never bags, bank, gold,
 -- gear or location.
@@ -11,25 +12,33 @@
 -- clock and anything dated in the future is pulled back to now; names, professions, ids and sizes are checked before
 -- anything is stored; a character's own copy is never overwritten by what someone else sends; old copies are pruned.
 --
--- Sync (addon messages, prefix SFC1, paced like ChatThrottleLib so the chat server never disconnects anyone):
---   officer login:        GUILD   "H"                          who has recipes?
---   anyone, in reply:     WHISPER "V\t<key>=<stamp>,..."       what I can share (members: own characters;
---                                                              officers: everything they hold)
---   member login / scan:  GUILD   "V\t<key>=<stamp>,..."       my characters changed
---   officer:              WHISPER "W\t<key>"                   send me that character
---   holder:               WHISPER "D\t<id>\t<i>\t<n>\t<part>"  the record, compressed, in pieces
+-- Sync (addon messages on the GUILD channel, prefix SFC2, paced like ChatThrottleLib so nobody is disconnected).
+-- Every Companion keeps what it hears and passes it on (store and forward, like Guildo), so a recipe reaches an
+-- officer even if its owner and the officer are never online together: A -> B -> officer.
+--   "H"                              I just logged in: tell me what you hold
+--   "V\t<key>=<stamp>,..."          what I hold (a little after login: everything; after a scan: what changed)
+--   "W\t<key>=<stamp>,..."          I want these (I hold an older copy, or none)
+--   "S\t<id>\t<key>\t<stamp>\t<n>"   a record follows in n pieces (whoever holds it answers; the owner first)
+--   "D\t<id>\t<i>\t<part>"          piece i, compressed
+-- Everyone online hears every answer, so one send serves them all. If someone holds a newer copy than one announced,
+-- they announce theirs, so old copies catch up both ways.
 local ADDON, SF = ...
 
-local PREFIX = "SFC1"
+local PREFIX = "SFC2"          -- SFC1 (1.7.9-1.7.12) only sent to officers by whisper; the two don't mix
 local SEND_GAP = 0.35          -- seconds between our addon messages (about 700 bytes a second)
-local MAX_QUEUE = 600          -- messages waiting to go out; more than that and new ones are dropped
+local MAX_QUEUE = 800          -- messages waiting to go out; more than that and new ones are dropped
 local PART_SIZE = 230          -- characters of data in each "D" message (WoW's limit is 255 for the whole message)
 local MAX_PARTS = 120          -- a record over ~27 KB compressed is refused
-local TRANSFER_TIMEOUT = 120
-local HELLO_AFTER = 60         -- officers ask a minute after login
-local HELLO_EVERY = 1800       -- and again every half hour they're online
-local ANNOUNCE_AFTER = 90      -- members say what they have this long after login, or this long after a scan
-local REPLY_SPREAD = 10        -- replies to "H" are spread over this many seconds so they don't all arrive at once
+local TRANSFER_TIMEOUT = 90
+local RESEND_AFTER = 120       -- the same copy of a character isn't sent again within this many seconds
+local MAX_WANTS = 8            -- characters asked for at once
+local ANNOUNCE_AFTER = 60      -- what we hold is announced this long after login (plus up to ANNOUNCE_SPREAD)
+local ANNOUNCE_SPREAD = 60
+local CHANGE_ANNOUNCE_AFTER = 20  -- after a profession window changed something, quiet this long, then announce it
+local WANT_SPREAD = 5          -- answers are spread out so the same request isn't sent by everyone at once
+local OFFER_SPREAD = 35        -- offers of other people's characters wait 5-40 s, so usually just one Companion makes each
+local SEND_SPREAD = 4
+local REBUILD_AFTER = 120      -- officers rebuild the crafters code this long after the last change
 local KEEP_DAYS = 120          -- someone else's copy that hasn't changed in this long is dropped
 local MAX_CHARS = 1500
 local MAX_RECIPES = 800        -- per profession
@@ -43,7 +52,7 @@ SF.PROFESSIONS = {
 local SMELTING = { Smelting = "Mining" }  -- the Mining window is called Smelting on some clients
 
 local function Now()
-    return (GetServerTime and GetServerTime()) or time()
+    return math.floor((GetServerTime and GetServerTime()) or time())   -- whole seconds: stamps go on the wire
 end
 
 -- One canonical key per character. Names are 1-3 words of letters (with ' or -inside words); anything else is junk.
@@ -336,6 +345,11 @@ function SF.ScanProfessionWindow(kind)
     lastScan = { prof = prof, count = n, skipped = skipped or 0 }
     local have = rec.profs[prof]
     local same = have and have.skill == rank and have.max == max
+    if same then        -- a new recipe is a change too: without a new time, others holding this copy wouldn't fetch it
+        for id in pairs(list) do
+            if not (have.list and have.list[id]) then same = false; break end
+        end
+    end
     local snap = { profs = { [prof] = { skill = rank, max = max, t = same and have.t or Now(), list = list } } }
     if Merge(rec, snap) then SF.RecipesChanged() end
 end
@@ -435,55 +449,49 @@ local function RawSend(text, channel, target)
     if send then return pcall(send, PREFIX, text, channel, target) end
 end
 
-local function Queue(text, channel, target)
+local function Queue(text)
     if #outbox >= MAX_QUEUE then return false end
-    outbox[#outbox + 1] = { text, channel, target }
+    outbox[#outbox + 1] = text
     return true
 end
 
 local function Pump()
     if #outbox == 0 then return end
     if _G.ChatThrottleLib then         -- it does its own pacing
-        while #outbox > 0 do local m = table.remove(outbox, 1); RawSend(m[1], m[2], m[3]) end
+        while #outbox > 0 do RawSend(table.remove(outbox, 1), "GUILD") end
         return
     end
     local t = GetTime()
     if t < sendAt then return end
-    local m = table.remove(outbox, 1)
-    RawSend(m[1], m[2], m[3])
+    RawSend(table.remove(outbox, 1), "GUILD")
     sendAt = t + SEND_GAP
 end
 
--- "V" lines listing key=stamp, split so each message fits.
-local function QueueList(entries, channel, target)
-    local cur = "V"
+-- "V\t" / "W\t" lines listing key=stamp, split so each message fits.
+local function QueueList(kind, entries)
+    local cur = kind
     for _, e in ipairs(entries) do
         local item = e[1] .. "=" .. e[2]
-        if #cur + #item + 1 > 250 then Queue(cur, channel, target); cur = "V" end
-        cur = cur .. (cur == "V" and "\t" or ",") .. item
+        if #cur + #item + 1 > 250 then Queue(cur); cur = kind end
+        cur = cur .. (cur == kind and "\t" or ",") .. item
     end
-    if cur ~= "V" then Queue(cur, channel, target) end
+    if cur ~= kind then Queue(cur) end
 end
 
-local function Shareable(all)
-    local out, store = {}, DB()
-    local guild = (GuildName() or ""):lower()
-    for key, rec in pairs(store and store.chars or {}) do
-        if type(rec) == "table" and (all or rec.own) and (rec.guild or ""):lower() == guild and (rec.s or 0) > 0 then
-            out[#out + 1] = { key, rec.s }
-        end
-    end
-    table.sort(out, function(a, b) return a[1] < b[1] end)
-    return out
-end
-
--- ---------------------------------------------------------------- receiving
-local transfers, wanted, lastHello, nextId = {}, {}, {}, 0
-local stats = { received = 0, refused = 0 }
+-- ---------------------------------------------------------------- sync state
+local transfers, nextId, hellos = {}, 0, {}
+local heard = {}         -- key -> newest stamp anyone has announced or sent this session
+local wants = {}         -- key -> { stamp, at = when to ask, asked = when we asked }
+local sends = {}         -- key -> { at = when to send }      (cancelled if someone else starts sending it first)
+local offers = {}        -- key -> when to announce our newer copy (cancelled if someone else announces one)
+local sentAt = {}        -- key -> { stamp, at }               never the same copy twice within RESEND_AFTER
+local stats = { received = 0, refused = 0, sent = 0 }
+local rebuildAt, announceAt
+local announceKeys = {}  -- own keys that changed, announced together
 
 local function SyncOn()
     local db = SF.DB()
-    return db and db.options and db.options.recipeSync ~= false and IsInGuild and IsInGuild()
+    return db and db.options and db.options.recipeSync ~= false and IsInGuild and IsInGuild() and not SF.dormant
 end
 
 local function Me()
@@ -501,28 +509,51 @@ local function GuildKeys()
     return next(out) and out or nil
 end
 
-local function FromGuildmate(sender, channel)
-    if channel == "GUILD" then return true end
-    local members = GuildKeys()
-    return members ~= nil and members[SF.Key(sender)] == true
+local function Held(key)
+    local rec = DB().chars[key]
+    if type(rec) ~= "table" then return nil end
+    local guild = (GuildName() or ""):lower()
+    if (rec.guild or ""):lower() ~= guild then return nil end
+    return rec
 end
 
-local function SendRecord(key, target)
-    local rec = DB().chars[key]
-    if type(rec) ~= "table" then return end
+local function Shareable()
+    local out = {}
+    for key in pairs(DB().chars) do
+        local rec = Held(key)
+        if rec and (rec.s or 0) > 0 then out[#out + 1] = { key, rec.s } end
+    end
+    table.sort(out, function(a, b) return a[1] < b[1] end)
+    return out
+end
+
+local function Heard(key, stamp)
+    if stamp > (heard[key] or 0) then heard[key] = stamp end
+end
+
+local function StartSend(key)
+    local rec = Held(key)
     local LD = LibStub and LibStub("LibDeflate", true)
-    if not LD then return end
+    if not (rec and LD) then return end
     local data = LD:EncodeForWoWAddonChannel(LD:CompressDeflate(Serialize(rec), { level = SF.BULK or 5 }))
     local n = math.ceil(#data / PART_SIZE)
-    if n > MAX_PARTS or #outbox + n > MAX_QUEUE then return end
+    if n > MAX_PARTS or #outbox + n + 1 > MAX_QUEUE then return end
     nextId = nextId % 9999 + 1
+    Queue(table.concat({ "S", tostring(nextId), key, tostring(rec.s), tostring(n) }, "\t"))
     for i = 1, n do
-        Queue(table.concat({ "D", tostring(nextId), tostring(i), tostring(n), data:sub((i - 1) * PART_SIZE + 1, i * PART_SIZE) }, "\t"),
-            "WHISPER", target)
+        Queue(table.concat({ "D", tostring(nextId), tostring(i), data:sub((i - 1) * PART_SIZE + 1, i * PART_SIZE) }, "\t"))
     end
+    sentAt[key] = { stamp = rec.s, at = GetTime() }
+    stats.sent = stats.sent + 1
 end
 
-local rebuildAt
+-- When to offer a character: our own right away, anyone else's after a random wait (someone else may do it first).
+local function OfferAt(key, t)
+    local rec = Held(key)
+    if rec and rec.own then return t + 1 + math.random() * 2 end
+    return t + 5 + math.random() * OFFER_SPREAD
+end
+
 local function Received(text, sender)
     local LD = LibStub and LibStub("LibDeflate", true)
     local raw = LD and LD:DecodeForWoWAddonChannel(text)
@@ -547,73 +578,155 @@ local function Received(text, sender)
     if Merge(have, rec) then
         have.got = Now()
         stats.received = stats.received + 1
-        rebuildAt = GetTime() + 120          -- rebuild the crafters code for the uploader once things go quiet
+        rebuildAt = GetTime() + REBUILD_AFTER       -- officers: rebuild the crafters code once things go quiet
     end
-    wanted[key] = nil
+    Heard(key, tonumber(have.s) or 0)
+    if wants[key] and (have.s or 0) >= wants[key].stamp then wants[key] = nil end
+end
+
+local function Entries(text)
+    local out = {}
+    for key, stamp in text:sub(3):gmatch("([^,=\t]+)=(%d+)") do
+        local _, k = SF.RecipeName(key)
+        stamp = tonumber(stamp)
+        if k and stamp and stamp <= Now() + MAX_FUTURE then out[#out + 1] = { k, stamp } end
+    end
+    return out
 end
 
 local function OnMessage(text, channel, sender)
-    if type(text) ~= "string" or not sender or SF.Key(sender) == Me() or not SyncOn() then return end
-    if not FromGuildmate(sender, channel) then return end
-    local kind = text:sub(1, 1)
-    local officer = SF.IsGuildOfficer()
-    if kind == "H" and channel == "GUILD" then
+    if channel ~= "GUILD" or type(text) ~= "string" or not sender or SF.Key(sender) == Me() or not SyncOn() then return end
+    local kind, t = text:sub(1, 1), GetTime()
+    if kind == "H" then
+        -- Someone just logged in and may hold nothing yet: offer everything we hold. Offers are spread out and each
+        -- character is announced once (whoever is first), so this costs about one list, not one per Companion.
         local k = SF.Key(sender)
-        if lastHello[k] and GetTime() - lastHello[k] < 300 then return end
-        lastHello[k] = GetTime()
-        local list = Shareable(officer)
-        if #list > 0 then
-            local delay = math.random() * REPLY_SPREAD
-            SF.recipeTimers = SF.recipeTimers or {}
-            table.insert(SF.recipeTimers, { at = GetTime() + delay, fn = function() QueueList(list, "WHISPER", sender) end })
+        if hellos[k] and t - hellos[k] < 300 then return end
+        hellos[k] = t
+        wipe(heard)
+        for _, e in ipairs(Shareable()) do
+            offers[e[1]] = offers[e[1]] or OfferAt(e[1], t)
         end
-    elseif kind == "V" and officer then
-        local store = DB()
-        for key, stamp in text:sub(3):gmatch("([^,=]+)=(%d+)") do
-            stamp = tonumber(stamp)
-            local short, k = SF.RecipeName(key)
-            local have = k and store.chars[k]
-            local mine = type(have) == "table" and have.own
-            local w = k and wanted[k]
-            if k and not mine and stamp <= Now() + MAX_FUTURE and stamp > (type(have) == "table" and tonumber(have.s) or 0)
-                and not (w and w.stamp >= stamp and GetTime() - w.at < TRANSFER_TIMEOUT) then
-                wanted[k] = { stamp = stamp, at = GetTime() }
-                Queue("W\t" .. k, "WHISPER", sender)
+    elseif kind == "V" then
+        -- Someone lists what they hold. Ask for newer copies; offer ours where we hold a newer one.
+        for _, e in ipairs(Entries(text)) do
+            local key, stamp = e[1], e[2]
+            Heard(key, stamp)
+            local rec = DB().chars[key]
+            local mine = type(rec) == "table" and (rec.s or 0) or 0
+            if stamp > mine and not (type(rec) == "table" and rec.own) then
+                local w = wants[key]
+                if not w or stamp > w.stamp then
+                    wants[key] = { stamp = stamp, at = t + 1 + math.random() * WANT_SPREAD }
+                end
+            elseif mine > stamp and Held(key) then
+                offers[key] = offers[key] or OfferAt(key, t)
+            end
+            if offers[key] and heard[key] >= mine then offers[key] = nil end
+        end
+    elseif kind == "W" then
+        -- Someone wants these. Whoever holds a copy that new answers; the owner first, others a little later.
+        for _, e in ipairs(Entries(text)) do
+            local key, stamp = e[1], e[2]
+            local w = wants[key]
+            if w and w.stamp <= stamp then w.asked = t end   -- they asked for it: the answer reaches us too
+            local rec = Held(key)
+            local s = sentAt[key]
+            if rec and (rec.s or 0) >= stamp and not sends[key]
+                and not (s and s.stamp == rec.s and t - s.at < RESEND_AFTER) then
+                sends[key] = { at = t + (rec.own and 0.2 or 1 + math.random() * SEND_SPREAD) }
             end
         end
-    elseif kind == "W" and channel == "WHISPER" then
-        local _, k = SF.RecipeName(text:sub(3))
-        local rec = k and DB().chars[k]
-        if type(rec) == "table" and (rec.own or officer) then SendRecord(k, sender) end
-    elseif kind == "D" and channel == "WHISPER" and officer then
-        local id, i, n, part = text:match("^D\t(%d+)\t(%d+)\t(%d+)\t(.*)$")
-        i, n = tonumber(i), tonumber(n)
-        if not (id and i and n and n <= MAX_PARTS and i >= 1 and i <= n) then return end
-        local tk = SF.Key(sender) .. "#" .. id
-        local tr = transfers[tk]
-        if not tr then
-            local open = 0
-            for _ in pairs(transfers) do open = open + 1 end
-            if open >= 10 then return end
-            tr = { n = n, got = 0, parts = {}, at = GetTime() }
-            transfers[tk] = tr
+    elseif kind == "S" then
+        local id, key, stamp, n = text:match("^S\t(%d+)\t([^\t]+)\t(%d+)\t(%d+)$")
+        stamp, n = tonumber(stamp), tonumber(n)
+        local _, k = SF.RecipeName(key)
+        if not (id and k and stamp and n and n >= 1 and n <= MAX_PARTS) then return end
+        Heard(k, stamp)
+        local rec = Held(k)
+        if sends[k] and rec and stamp >= (rec.s or 0) then sends[k] = nil end    -- someone else is sending it
+        if offers[k] and rec and stamp >= (rec.s or 0) then offers[k] = nil end
+        local mine = rec and (rec.s or 0) or 0
+        local open = 0
+        for _ in pairs(transfers) do open = open + 1 end
+        if stamp > mine and open < 20 then
+            transfers[SF.Key(sender) .. "#" .. id] = { n = n, got = 0, parts = {}, at = t }
         end
-        if tr.n ~= n then transfers[tk] = nil; return end
+    elseif kind == "D" then
+        local id, i, part = text:match("^D\t(%d+)\t(%d+)\t(.*)$")
+        i = tonumber(i)
+        local tr = id and transfers[SF.Key(sender) .. "#" .. id]
+        if not (tr and i and i >= 1 and i <= tr.n) then return end
         if not tr.parts[i] then tr.parts[i] = part; tr.got = tr.got + 1 end
-        tr.at = GetTime()
-        if tr.got == n then
-            transfers[tk] = nil
+        tr.at = t
+        if tr.got == tr.n then
+            transfers[SF.Key(sender) .. "#" .. id] = nil
             Received(table.concat(tr.parts), sender)
         end
     end
 end
 
 -- ---------------------------------------------------------------- timers, events
-local helloAt, announceAt, scanAt, scanKind, profAt
+local scanAt, scanKind, profAt
 
 function SF.RecipesChanged()
-    if not SF.IsGuildOfficer() then announceAt = GetTime() + ANNOUNCE_AFTER end
-    rebuildAt = GetTime() + 120
+    local _, key = SF.RecipeName(UnitName and UnitName("player"))
+    if key then announceKeys[key] = true end
+    announceAt = GetTime() + CHANGE_ANNOUNCE_AFTER
+    rebuildAt = GetTime() + REBUILD_AFTER
+end
+
+local function SyncTick(t)
+    if announceAt and t >= announceAt then
+        announceAt = nil
+        local list = {}
+        if announceKeys.all then
+            list = Shareable()
+        else
+            for key in pairs(announceKeys) do
+                local rec = Held(key)
+                if rec and (rec.s or 0) > 0 then list[#list + 1] = { key, rec.s } end
+            end
+            table.sort(list, function(a, b) return a[1] < b[1] end)
+        end
+        if announceKeys.all then Queue("H") end   -- after login: ask the others to offer what they hold
+        wipe(announceKeys)
+        for _, e in ipairs(list) do Heard(e[1], e[2]) end
+        QueueList("V", list)
+    end
+    -- offers: announce our newer copies, unless someone already announced one as new
+    local offer = {}
+    for key, at in pairs(offers) do
+        if t >= at then
+            offers[key] = nil
+            local rec = Held(key)
+            if rec and (rec.s or 0) > (heard[key] or 0) then
+                offer[#offer + 1] = { key, rec.s }
+                Heard(key, rec.s)
+            end
+        end
+    end
+    if #offer > 0 then QueueList("V", offer) end
+    -- wants: ask for a few at a time; skip what someone else asked for a moment ago
+    local ask, waiting = {}, 0
+    for _, w in pairs(wants) do if w.asked and t - w.asked < TRANSFER_TIMEOUT then waiting = waiting + 1 end end
+    for key, w in pairs(wants) do
+        if w.asked and t - w.asked >= TRANSFER_TIMEOUT then w.asked, w.tries = nil, (w.tries or 0) + 1 end
+        if (w.tries or 0) >= 3 then
+            wants[key] = nil                          -- nobody answered three times: wait for the next announcement
+        elseif not w.asked and t >= w.at and waiting + #ask < MAX_WANTS then
+            ask[#ask + 1] = { key, w.stamp }
+            w.asked = t
+        end
+    end
+    if #ask > 0 then QueueList("W", ask) end
+    -- sends
+    for key, s in pairs(sends) do
+        if t >= s.at then sends[key] = nil; StartSend(key) end
+    end
+    for k, tr in pairs(transfers) do
+        if t - tr.at > TRANSFER_TIMEOUT then transfers[k] = nil end
+    end
 end
 
 function SF.RecipesTick()
@@ -624,25 +737,7 @@ function SF.RecipesTick()
         profAt = nil
         SF.ReadOwnProfessions()
     end
-    if SF.recipeTimers then
-        for i = #SF.recipeTimers, 1, -1 do
-            local tm = SF.recipeTimers[i]
-            if t >= tm.at then table.remove(SF.recipeTimers, i); tm.fn() end
-        end
-    end
-    if SyncOn() then
-        if helloAt and t >= helloAt and SF.IsGuildOfficer() then
-            helloAt = t + HELLO_EVERY
-            Queue("H", "GUILD")
-        end
-        if announceAt and t >= announceAt then
-            announceAt = nil
-            if not SF.IsGuildOfficer() then QueueList(Shareable(false), "GUILD") end
-        end
-    end
-    for k, tr in pairs(transfers) do
-        if t - tr.at > TRANSFER_TIMEOUT then transfers[k] = nil end
-    end
+    if SyncOn() then SyncTick(t) end
     -- On a flight path nobody notices a short freeze, so a waiting rebuild happens right away there.
     local flying = UnitOnTaxi and UnitOnTaxi("player")
     if rebuildAt and (t >= rebuildAt or flying) and not (InCombatLockdown and InCombatLockdown()) then
@@ -682,8 +777,8 @@ function SF.RecipesLogin()
         pcall(RegisterAddonMessagePrefix, PREFIX)
     end
     Prune()
-    helloAt = GetTime() + HELLO_AFTER
-    announceAt = GetTime() + ANNOUNCE_AFTER + math.random() * 30
+    announceKeys.all = true                      -- a little after login: everything we hold
+    announceAt = GetTime() + ANNOUNCE_AFTER + math.random() * ANNOUNCE_SPREAD
 end
 
 function SF.RecipesEvent(event, ...)
@@ -719,10 +814,8 @@ function SF.RecipesCommand()
             SF.Print(("%d recipes in the %s window couldn't be read (no recipe link)."):format(lastScan.skipped, lastScan.prof or "last"))
         end
     end
-    if SF.IsGuildOfficer() then
-        local n = 0
-        for _, rec in pairs(store.chars) do if type(rec) == "table" and not rec.own then n = n + 1 end end
-        SF.Print(("Recipes from guildmates: %d characters (%d updates this session).%s"):format(n, stats.received,
-            SyncOn() and "" or " Sharing is off (/sfi recipesync)."))
-    end
+    local n = 0
+    for _, rec in pairs(store.chars) do if type(rec) == "table" and not rec.own then n = n + 1 end end
+    SF.Print(("Recipes from guildmates: %d characters held (%d updates received, %d sent this session).%s"):format(
+        n, stats.received, stats.sent, SyncOn() and "" or " Sharing is off (/sfi recipesync)."))
 end

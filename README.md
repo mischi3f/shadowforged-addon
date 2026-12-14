@@ -22,7 +22,8 @@ Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/
   awards and soft reserves. Shadowbot shows it under the raid in Discord and on shadowforged.gg/loot.
 - **Your recipes in the crafter directory (no Guildo needed).** Open each of your profession
   windows once (and again after learning new recipes). The Companion records your professions and recipes and quietly
-  passes them to guild officers' Companions, so you show up on shadowforged.gg/crafters. Only professions, skill
+  shares them with every Companion in the guild, which pass them on (like Guildo) until an officer has them, so you
+  show up on shadowforged.gg/crafters even if you're never online at the same time as an officer. Only professions, skill
   levels and recipes are shared. `/sfi recipes` shows what's recorded; `/sfi recipesync` turns sharing off or on.
 
 ## For officers
