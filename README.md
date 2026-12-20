@@ -25,6 +25,10 @@ Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/
   shares them with every Companion in the guild, which pass them on (like Guildo) until an officer has them, so you
   show up on shadowforged.gg/crafters even if you're never online at the same time as an officer. Only professions, skill
   levels and recipes are shared. `/sfi recipes` shows what's recorded; `/sfi recipesync` turns sharing off or on.
+- **Sync log.** The **Sync log** button (bottom left of the window, or `/sfi synclog`) lists whose recipes and
+  professions reached you from guildmates, when, and through which addon: the Companion, OneForAll or Guildo. Tick
+  "Note it in my chat" (or `/sfi syncchat`) for a short line in your own chat window when something arrives, at most
+  once a minute. It's off by default and never goes to guild chat.
 
 ## For officers
 - **Guild roster sync.** Shortly after an officer logs in, the addon reads the guild's members and ranks, and the
@@ -33,7 +37,8 @@ Open it from the Shadowforged crest on the minimap, from Titan Panel, or with `/
 - **Guild bank log.** Opening the guild vault reads its item and gold logs and what's in each tab. The full history
   is on the Guild bank page on shadowforged.gg.
 - **Crafters.** Shortly after you log in, the addon saves the professions, recipes and mains Guildo knows, plus the
-  recipes guild members' Companions have shared with you, so Shadowbot can answer "who can make Flask of the Titans?" in Discord and on shadowforged.gg/crafters.
+  recipes guild members' Companions have shared with you and the recipes OneForAll - Forever users share in the guild
+  (`/sfi oneforall`), so Shadowbot can answer "who can make Flask of the Titans?" in Discord and on shadowforged.gg/crafters.
 - **Guild history (needs Guild Roster Manager).** Shortly after you log in, the addon saves GRM's join dates, rank history, alt groups and
   guild event log, shown on the officers' roster page.
 
@@ -42,7 +47,7 @@ or logout. Nothing private is ever read or sent: no bags, no personal gold, no l
 
 ## Slash commands
 `/sfi` opens the window. Also: `invite`, `groups`, `autogroups`, `start`, `end`, `autotrack`, `endprompt`,
-`export`, `save`, `saveprompt`, `clear`, `roster`, `rosterauto`, `crafts`, `recipes`, `recipesync`, `grm`, `loot`, `lootblues`, `bankauto`, `bankcheck`,
+`export`, `save`, `saveprompt`, `clear`, `roster`, `rosterauto`, `crafts`, `recipes`, `recipesync`, `synclog`, `syncchat`, `oneforall`, `grm`, `loot`, `lootblues`, `bankauto`, `bankcheck`,
 `minimap`.
 
 ## Install
@@ -55,3 +60,5 @@ the zip (with `release.json` for WowUp) to GitHub Releases and to CurseForge. It
 secret and the CurseForge project id in `X-Curse-Project-ID` in `Shadowforged.toc`.
 
 Embedded libraries: LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, LibDeflate (their own licences).
+`Deflate.lua` is a lightly altered copy of LibDeflate 1.0.2 (zlib License) that can pause between frames, so big exports
+don't freeze the game; the changes are listed at the top of the file.

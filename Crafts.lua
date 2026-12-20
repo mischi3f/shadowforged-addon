@@ -4,7 +4,8 @@
 -- known recipes. Gear, bags, gold, the bank ledger and locations are never read.
 -- Guildo adds another "-" to a name every time it syncs ("Tzili Chaosstorm-----"), so the same character shows up
 -- under many keys; the newest copy of each part wins. Realm suffixes ("-CAMWOWUS2Realm2PvP") are dropped too.
--- Members' own recipes recorded by the Companion (Recipes.lua, for players without Guildo) are added in.
+-- Members' own recipes recorded by the Companion (Recipes.lua, for players without Guildo) and the recipes
+-- OneForAll users share (OneForAll.lua) are added in.
 -- Officers only. Built a little after login (and after a guild roster export), saved in ShadowforgedDB.crafts, so the
 -- uploader sends it. Big guilds are split into several codes so each fits the website's upload limit.
 -- Payload: "G\t<guild>\t<newest change>\t<built by>" then
@@ -32,14 +33,25 @@ end
 -- Guildo's entries for this guild, one per character: key -> { name, main, profile, profs, recipes, t }
 function SF.GuildoCharacters(guildName)
     local out = {}
-    local ok = pcall(function()
+    local ok = SF.PCall(function()
         local guilds = type(GuildoDB) == "table" and GuildoDB.guilds
         if type(guilds) ~= "table" then return end
         local want = (guildName or ""):lower()
+        local found = {}
         for gkey, g in pairs(guilds) do
             if type(gkey) == "string" and gkey:gsub("%-.*$", ""):lower() == want and type(g) == "table"
                 and type(g.entries) == "table" then
-                for name, e in pairs(g.entries) do
+                found[#found + 1] = g.entries
+            end
+        end
+        for _, entries in ipairs(found) do
+            -- Guildo can add entries while this pauses between frames, so go through a list of the names.
+            local names = {}
+            for name in pairs(entries) do names[#names + 1] = name end
+            for _, name in ipairs(names) do
+                SF.Yield()
+                local e = entries[name]
+                do
                     local short = type(name) == "string" and SF.Short(name) or ""
                     if short ~= "" and type(e) == "table" then
                         local k = SF.Key(short)
@@ -69,6 +81,7 @@ function SF.GuildoCharacters(guildName)
     end)
     if not ok then return {} end
     for _, c in pairs(out) do
+        SF.Yield()
         if c.recipeParts then
             -- Only professions the character still has (from the newest profession list), when Guildo has one.
             local still
@@ -103,6 +116,7 @@ end
 -- never changed: merged recipe lists are new tables. Per profession, the newer skill level wins; recipes are combined.
 function SF.MergeCompanionCrafts(found, companion)
     for k, cc in pairs(companion or {}) do
+        SF.Yield()
         local c = found[k]
         if not c then
             c = { name = cc.name, profile = cc.profile, profs = cc.profs, recipes = { t = 0, data = {} }, t = cc.t }
@@ -235,6 +249,7 @@ local function BuildPart(head, chars)
     local lines = { table.concat({ "G", Clean(head.guild), tostring(head.newest), Clean(head.by) }, "\t") }
     local spells = {}
     for _, c in ipairs(chars) do
+        SF.Yield()
         for _, l in ipairs(c.lines) do lines[#lines + 1] = l end
         for id, item in pairs(c.spells) do spells[id] = item end
     end
@@ -242,7 +257,8 @@ local function BuildPart(head, chars)
     for id in pairs(spells) do ids[#ids + 1] = id end
     table.sort(ids)
     local reagentIds = {}
-    for _, id in ipairs(ids) do
+    for n, id in ipairs(ids) do
+        if n % 50 == 0 then SF.Yield() end
         local sp = spells[id]
         local item = sp.o
         local name = SpellName(id) or ItemName(item)
@@ -257,7 +273,8 @@ local function BuildPart(head, chars)
     local items = {}
     for item in pairs(reagentIds) do items[#items + 1] = item end
     table.sort(items)
-    for _, item in ipairs(items) do
+    for n, item in ipairs(items) do
+        if n % 50 == 0 then SF.Yield() end
         local name = ItemName(item)
         if name then lines[#lines + 1] = table.concat({ "I", tostring(item), Clean(name) }, "\t") end
     end
@@ -291,12 +308,14 @@ function SF.BuildCrafts(force)
     local guildName = GetGuildInfo and GetGuildInfo("player") or ""
     local found = SF.GuildoCharacters(guildName)
     if SF.CompanionCharacters then SF.MergeCompanionCrafts(found, SF.CompanionCharacters(guildName)) end
+    if SF.OneForAllCharacters then SF.MergeCompanionCrafts(found, SF.OneForAllCharacters(guildName)) end
     if not next(found) then
-        return nil, "No crafters yet: nobody's recipes have reached you through Guildo or the Companion."
+        return nil, "No crafters yet: nobody's recipes have reached you through Guildo, OneForAll or the Companion."
     end
     local members = GuildMembers()
     local chars, newest, recipeCount = {}, 0, 0
     for k, c in pairs(found) do
+        SF.Yield()
         if not members or members[k] then
             local lines, spells = CharacterLines(c)
             for _ in pairs(spells) do recipeCount = recipeCount + 1 end
@@ -317,10 +336,18 @@ function SF.BuildCrafts(force)
     return #chars
 end
 
+-- Build as a background job, a few milliseconds a frame (Jobs.lua).
+function SF.QueueCrafts()
+    SF.Job("crafts", function() SF.BuildCrafts() end)
+end
+
 function SF.CraftsCommand()
-    local n, why = SF.BuildCrafts(true)
-    if not n then SF.Print(why) return end
-    local parts = #(SF.DB().crafts.parts or {})
-    SF.Print(("Crafters from Guildo: %d characters ready (%d code%s). /reload or log out and the uploader sends them.")
-        :format(n, parts, parts == 1 and "" or "s"))
+    SF.Print("Building the crafters list...")
+    SF.Job("crafts-command", function()
+        local n, why = SF.BuildCrafts(true)
+        if not n then SF.Print(why) return end
+        local parts = #(SF.DB().crafts.parts or {})
+        SF.Print(("Crafters from Guildo: %d characters ready (%d code%s). /reload or log out and the uploader sends them.")
+            :format(n, parts, parts == 1 and "" or "s"))
+    end)
 end

@@ -149,10 +149,16 @@ local function CreateMain()
         end
         local x = CreateFrame("Button", nil, f, "UIPanelCloseButton")
         x:SetPoint("TOPRIGHT", -4, -4)
+        f.CloseButton = x
+    end
+    -- The template X calls HideUIPanel, which goes through Blizzard's secure panel manager and is
+    -- blocked in combat. Our window is a plain frame, so hide it directly: works in combat too.
+    if type(f.CloseButton) == "table" and f.CloseButton.SetScript then
+        f.CloseButton:SetScript("OnClick", function() f:Hide() end)
     end
     _G.ShadowforgedFrame = f
     tinsert(UISpecialFrames, "ShadowforgedFrame")   -- Escape closes it
-    f:SetSize(W, 736)
+    f:SetSize(W, 760)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetClampedToScreen(true)
@@ -412,9 +418,147 @@ local function CreateMain()
     f.bankInfo:SetPoint("RIGHT", -16, 0)
     f.bankInfo:SetJustifyH("LEFT")
 
+    -- Sync log: guildmates' data that reached you (Companion, OneForAll, Guildo)
+    f.syncLog = Button(f, "Sync log", 90)
+    f.syncLog:SetPoint("BOTTOMLEFT", 12, 8)
+    f.syncLog:SetScript("OnClick", function() SF.ShowSyncLog() end)
+    f.syncLog:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Sync log")
+        GameTooltip:AddLine("Whose recipes and professions reached you from guildmates, when, and through which "
+            .. "addon (Companion, OneForAll or Guildo). The last 100 are kept.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.syncLog:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     f:SetScript("OnShow", function() SF.Refresh() end)
     f:Hide()
     return f
+end
+
+-- ---------------------------------------------------------------- sync log window
+local syncWin
+local SYNC_W, SYNC_H = 440, 380
+
+local function CreateSyncWindow()
+    local f
+    pcall(function() f = CreateFrame("Frame", nil, UIParent, "BasicFrameTemplateWithInset") end)
+    if not f then
+        f = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        if f.SetBackdrop then
+            f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+                            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+                            tile = true, tileSize = 32, edgeSize = 32,
+                            insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+        end
+        local x = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+        x:SetPoint("TOPRIGHT", -4, -4)
+        f.CloseButton = x
+    end
+    if type(f.CloseButton) == "table" and f.CloseButton.SetScript then
+        f.CloseButton:SetScript("OnClick", function() f:Hide() end)    -- works in combat too
+    end
+    _G.ShadowforgedSyncFrame = f
+    tinsert(UISpecialFrames, "ShadowforgedSyncFrame")
+    f:SetSize(SYNC_W, SYNC_H)
+    f:SetFrameStrata("HIGH")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    local title = f.TitleText
+    if type(title) ~= "table" then
+        title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOP", 0, -16)
+    end
+    title:SetText(GOLD .. "Shadowforged|r Sync log")
+
+    f.sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.sub:SetPoint("TOPLEFT", 16, -34)
+    f.sub:SetPoint("RIGHT", -16, 0)
+    f.sub:SetJustifyH("LEFT")
+    f.sub:SetText("Guildmates' recipes and professions that reached you, newest first.")
+
+    local bg = CreateFrame("Frame", nil, f)
+    bg:SetPoint("TOPLEFT", 12, -54)
+    bg:SetPoint("BOTTOMRIGHT", -12, 40)
+    Fill(bg:CreateTexture(nil, "BACKGROUND"), 0, 0, 0, 0.35)
+    local scroll = CreateFrame("ScrollFrame", nil, bg, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 6, -6)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(SYNC_W - 70, 10)
+    scroll:SetScrollChild(content)
+    f.list = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.list:SetPoint("TOPLEFT")
+    f.list:SetWidth(SYNC_W - 70)
+    f.list:SetJustifyH("LEFT")
+    f.list:SetSpacing(3)
+    f.content = content
+
+    f.chat = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    f.chat:SetSize(24, 24)
+    f.chat:SetPoint("BOTTOMLEFT", 12, 10)
+    local chatText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    chatText:SetPoint("LEFT", f.chat, "RIGHT", 2, 0)
+    chatText:SetText("Note it in my chat (only I see it)")
+    f.chat:SetScript("OnClick", function(self) SF.SyncChatToggle(self:GetChecked() and true or false) end)
+    f.chat:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Note it in my chat")
+        GameTooltip:AddLine("A short line in your own chat window when guildmates' data reaches you, at most once a "
+            .. "minute. It's never sent to guild chat or anyone else.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.chat:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    f.clear = Button(f, "Clear", 80)
+    f.clear:SetPoint("BOTTOMRIGHT", -14, 10)
+    f.clear:SetScript("OnClick", function()
+        local db = SF.DB()
+        if db then db.syncLog = {} end
+        SF.RefreshSyncLog()
+    end)
+
+    f:SetScript("OnShow", function() SF.RefreshSyncLog() end)
+    f:Hide()
+    return f
+end
+
+function SF.RefreshSyncLog()
+    if not syncWin or not syncWin:IsShown() then return end
+    local db = SF.DB()
+    local log = db and type(db.syncLog) == "table" and db.syncLog or {}
+    local lines, day = {}, nil
+    for i = #log, 1, -1 do
+        local e = log[i]
+        local d = date and date("%a %b %d", e.t) or ""
+        if d ~= day then
+            day = d
+            lines[#lines + 1] = (#lines > 0 and "\n" or "") .. GOLD .. d .. "|r"
+        end
+        lines[#lines + 1] = ("|cff9d9d9d%s|r  |cff80c0ff%s|r  %s"):format(date and date("%H:%M", e.t) or "",
+            SF.SYNC_SOURCES[e.src] or "?", SF.SyncLine(e))
+    end
+    syncWin.list:SetText(#lines > 0 and table.concat(lines, "\n")
+        or "|cff9d9d9dNothing has synced to you yet. Entries show up here when a guildmate's Companion, OneForAll "
+        .. "or Guildo passes you recipes or professions you didn't have.|r")
+    syncWin.content:SetHeight(syncWin.list:GetStringHeight() + 4)
+    syncWin.chat:SetChecked(db and db.options and db.options.syncChat or false)
+end
+
+function SF.ShowSyncLog()
+    syncWin = syncWin or CreateSyncWindow()
+    if syncWin:IsShown() then syncWin:Hide() return end
+    syncWin:ClearAllPoints()
+    if main and main:IsShown() then
+        syncWin:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0)
+    else
+        syncWin:SetPoint("CENTER")
+    end
+    syncWin:Show()
 end
 
 function SF.Refresh()

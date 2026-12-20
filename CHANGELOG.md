@@ -1,5 +1,25 @@
 # Shadowforged Companion
 
+## 1.7.17
+- Smoother: no more short freeze a little after logging in (officers) or after guildmates' recipes came in. Building the crafters list, the guild history (GRM), the guild roster and the guild bank log for the uploader, and packing recipes to share, used to happen all at once, which an addon profiler showed as a single spike of about 0.2 seconds. That work now runs a few milliseconds per frame in the background and finishes a second or two later, with exactly the same results.
+- Background work waits while you're in combat (and in battlegrounds and arenas, as before) and carries on afterwards.
+- `/sfi crafts` and `/sfi grm` say "Building..." first and report when they're done.
+
+## 1.7.16
+- New **Sync log**: see when a guildmate's data reaches you. Press **Sync log** at the bottom left of the Companion window (or type `/sfi synclog`) for a list of whose recipes and professions arrived, when, and how: through the Companion (with "via" when someone passed on another person's recipes), through OneForAll (officers), or through Guildo. Each line says how many new recipes and in which professions. Only things that are new to you are listed, and the last 100 are kept.
+- Guildo doesn't say who passed a copy on, so Guildo lines show whose data got newer (professions, recipes, main or profile) without a sender. The Companion checks Guildo's saved data once a minute, never in combat.
+- Optional chat note: tick **Note it in my chat** in the Sync log window (or `/sfi syncchat`) for a short line in your own chat window when something arrives, at most once a minute and summed up when several arrive together. It's off by default, only you see it, and nothing is ever sent to guild chat.
+- The log holds names, times, professions and recipe counts only: never locations, gear, bags or gold.
+
+## 1.7.15
+- Fixed: the X on the Companion window did nothing in combat. It now closes the window any time, in or out of combat. (Escape and the minimap button already worked.)
+
+## 1.7.14
+- Crafters: recipes shared by guild members who use the OneForAll - Forever addon now reach the crafter directory on shadowforged.gg too. OneForAll users already send each other the recipes they know; officers' Companions now listen for those lists (OneForAll doesn't need to be installed for that) and add them in, and if an officer has OneForAll installed, everything it has saved for the guild is used as well.
+- A little after an officer logs in, the Companion says hello to OneForAll the same way OneForAll does when one of its users logs in, so OneForAll users who are online send their lists. Officers with OneForAll installed skip this, because OneForAll already does it.
+- Only recipes are taken from OneForAll (it shares no skill levels). They're only ever added to a character's recipes, never replace a newer Guildo or Companion copy, and only for current guild members. Nothing else OneForAll shares, such as map positions, is read.
+- `/sfi oneforall` shows how many characters and recipes came from OneForAll; `/sfi oneforall off` (or `on`) stops or starts using them.
+
 ## 1.7.13
 - Recipe sharing now works like Guildo: every Companion keeps the recipes it hears and passes them on. If Player A shares with Player B, and only Player B is ever online with an officer, the officer still gets Player A's recipes. Before, only officers kept other people's recipes, so A's never reached them.
 - Fixed: an officer's own characters (like an officer's alt) never announced their new recipes, so another officer online at the same time didn't fetch them until much later. Everyone announces their changes now.

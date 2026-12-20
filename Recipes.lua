@@ -116,9 +116,10 @@ local function CleanRecipe(r)
 end
 
 -- Adds what `from` knows to `into` (both records). Recipes are only ever added. Skill levels come from the newer copy.
--- A newer profession list drops professions the character no longer has. Returns true if anything changed.
+-- A newer profession list drops professions the character no longer has. Returns true if anything changed, plus how
+-- many recipes were new and in which professions (for the sync log).
 local function Merge(into, from)
-    local changed = false
+    local changed, added, addedIn = false, 0, nil
     into.profs = into.profs or {}
     local now = Now()
     local pt = math.min(tonumber(from.pt) or 0, now)
@@ -155,6 +156,9 @@ local function Merge(into, from)
                     local old = have.list[id]
                     if not old and n < MAX_RECIPES then
                         have.list[id] = CleanRecipe(r); n = n + 1; changed = true
+                        added = added + 1
+                        addedIn = addedIn or {}
+                        addedIn[prof] = true
                     elseif old and not old.r and type(r) == "table" and r.r then
                         have.list[id] = CleanRecipe(r); changed = true          -- now with reagents
                     end
@@ -163,7 +167,7 @@ local function Merge(into, from)
         end
     end
     if changed then Stamp(into) end
-    return changed
+    return changed, added, addedIn
 end
 SF.MergeRecipes = Merge
 
@@ -403,8 +407,10 @@ end
 
 local function Deserialize(text)
     if type(text) ~= "string" or #text > 200000 then return nil end
-    local rec, profs = nil, {}
+    local rec, profs, n = nil, {}, 0
     for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        n = n + 1
+        if n % 100 == 0 then SF.Yield() end
         local f = {}
         for v in (line .. "\t"):gmatch("([^\t]*)\t") do f[#f + 1] = v end
         if f[1] == "R" and not rec then
@@ -531,19 +537,26 @@ local function Heard(key, stamp)
     if stamp > (heard[key] or 0) then heard[key] = stamp end
 end
 
+-- Our own LibDeflate copy (Deflate.lua): it compresses a little each frame inside a background job.
+local function Deflate()
+    return SF.Deflate or (LibStub and LibStub("LibDeflate", true))
+end
+
 local function StartSend(key)
     local rec = Held(key)
-    local LD = LibStub and LibStub("LibDeflate", true)
+    local LD = Deflate()
     if not (rec and LD) then return end
-    local data = LD:EncodeForWoWAddonChannel(LD:CompressDeflate(Serialize(rec), { level = SF.BULK or 5 }))
+    -- The stamp that goes with this copy: the record can change while the compressing pauses between frames.
+    local plain, stamp = Serialize(rec), rec.s
+    local data = LD:EncodeForWoWAddonChannel(LD:CompressDeflate(plain, { level = SF.BULK or 5 }))
     local n = math.ceil(#data / PART_SIZE)
     if n > MAX_PARTS or #outbox + n + 1 > MAX_QUEUE then return end
     nextId = nextId % 9999 + 1
-    Queue(table.concat({ "S", tostring(nextId), key, tostring(rec.s), tostring(n) }, "\t"))
+    Queue(table.concat({ "S", tostring(nextId), key, tostring(stamp), tostring(n) }, "\t"))
     for i = 1, n do
         Queue(table.concat({ "D", tostring(nextId), tostring(i), data:sub((i - 1) * PART_SIZE + 1, i * PART_SIZE) }, "\t"))
     end
-    sentAt[key] = { stamp = rec.s, at = GetTime() }
+    sentAt[key] = { stamp = stamp, at = GetTime() }
     stats.sent = stats.sent + 1
 end
 
@@ -555,7 +568,7 @@ local function OfferAt(key, t)
 end
 
 local function Received(text, sender)
-    local LD = LibStub and LibStub("LibDeflate", true)
+    local LD = Deflate()
     local raw = LD and LD:DecodeForWoWAddonChannel(text)
     local plain = raw and LD:DecompressDeflate(raw)
     local rec = plain and Deserialize(plain)
@@ -575,9 +588,20 @@ local function Received(text, sender)
     end
     have.guild = GuildName() or have.guild
     have.from = SF.Short(sender)
-    if Merge(have, rec) then
+    local changed, added, addedIn = Merge(have, rec)
+    if changed then
         have.got = Now()
         stats.received = stats.received + 1
+        if SF.LogSync then                        -- sync log: a few table writes, nothing heavy
+            local profs
+            if addedIn then
+                profs = {}
+                for p in pairs(addedIn) do profs[#profs + 1] = p end
+                table.sort(profs)
+                profs = table.concat(profs, ", ")
+            end
+            SF.LogSync("SFC2", sender, short, profs, added, added == 0 and "skill levels" or nil)
+        end
         rebuildAt = GetTime() + REBUILD_AFTER       -- officers: rebuild the crafters code once things go quiet
     end
     Heard(key, tonumber(have.s) or 0)
@@ -661,13 +685,19 @@ local function OnMessage(text, channel, sender)
         tr.at = t
         if tr.got == tr.n then
             transfers[SF.Key(sender) .. "#" .. id] = nil
-            Received(table.concat(tr.parts), sender)
+            local data = table.concat(tr.parts)
+            SF.Job("recipes-in " .. SF.Key(sender) .. "#" .. id, function() Received(data, sender) end)
         end
     end
 end
 
 -- ---------------------------------------------------------------- timers, events
 local scanAt, scanKind, profAt
+
+-- Officers: rebuild the crafters code once things go quiet (OneForAll.lua calls this after a new list).
+function SF.ScheduleCraftsRebuild()
+    rebuildAt = GetTime() + REBUILD_AFTER
+end
 
 function SF.RecipesChanged()
     local _, key = SF.RecipeName(UnitName and UnitName("player"))
@@ -722,7 +752,10 @@ local function SyncTick(t)
     if #ask > 0 then QueueList("W", ask) end
     -- sends
     for key, s in pairs(sends) do
-        if t >= s.at then sends[key] = nil; StartSend(key) end
+        if t >= s.at then
+            sends[key] = nil
+            SF.Job("recipes-out " .. key, function() StartSend(key) end)
+        end
     end
     for k, tr in pairs(transfers) do
         if t - tr.at > TRANSFER_TIMEOUT then transfers[k] = nil end
@@ -738,11 +771,12 @@ function SF.RecipesTick()
         SF.ReadOwnProfessions()
     end
     if SyncOn() then SyncTick(t) end
+    if SF.OneForAllTick then SF.OneForAllTick() end
     -- On a flight path nobody notices a short freeze, so a waiting rebuild happens right away there.
     local flying = UnitOnTaxi and UnitOnTaxi("player")
     if rebuildAt and (t >= rebuildAt or flying) and not (InCombatLockdown and InCombatLockdown()) then
         rebuildAt = nil
-        if SF.IsGuildOfficer() and SF.BuildCrafts then pcall(SF.BuildCrafts) end
+        if SF.IsGuildOfficer() and SF.QueueCrafts then SF.QueueCrafts() end
     end
     Pump()
 end
@@ -779,12 +813,14 @@ function SF.RecipesLogin()
     Prune()
     announceKeys.all = true                      -- a little after login: everything we hold
     announceAt = GetTime() + ANNOUNCE_AFTER + math.random() * ANNOUNCE_SPREAD
+    if SF.OneForAllLogin then SF.OneForAllLogin() end
 end
 
 function SF.RecipesEvent(event, ...)
     if event == "CHAT_MSG_ADDON" then
         local prefix, text, channel, sender = ...
-        if prefix == PREFIX then OnMessage(text, channel, sender) end
+        if prefix == PREFIX then OnMessage(text, channel, sender)
+        elseif SF.OneForAllEvent then SF.OneForAllEvent(prefix, text, channel, sender) end
     elseif event == "CRAFT_SHOW" or event == "CRAFT_UPDATE" then
         scanAt, scanKind = GetTime() + 0.5, "craft"
     elseif event == "SKILL_LINES_CHANGED" then      -- fires on every weapon skill-up too: read once, later, out of combat

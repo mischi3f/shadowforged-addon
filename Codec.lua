@@ -11,6 +11,7 @@ for i = 1, 64 do DEC[B64:byte(i)] = i - 1 end
 local function b64encode(data)
     local out, n = {}, #data
     for i = 1, n, 3 do
+        if i % 6144 == 1 and SF.Yield then SF.Yield() end
         local a, b, c = data:byte(i, i + 2)
         local v = a * 65536 + (b or 0) * 256 + (c or 0)
         local c1, c2 = math.floor(v / 262144) % 64, math.floor(v / 4096) % 64
@@ -41,8 +42,9 @@ local function b64decode(text)
     return table.concat(out)
 end
 
+-- Our own copy (Deflate.lua) can pause between frames inside a background job; it makes the same codes.
 local function Deflate()
-    return LibStub and LibStub("LibDeflate", true) or _G.LibDeflate
+    return SF.Deflate or (LibStub and LibStub("LibDeflate", true)) or _G.LibDeflate
 end
 
 -- level: 9 (smallest, slowest) for the short codes people paste. The big exports the uploader sends (crafters, GRM,

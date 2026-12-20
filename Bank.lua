@@ -219,17 +219,20 @@ function SF.FinishBankScan()
     b.gold = ok and tonumber(gold) or b.gold or 0
     b.scanned, b.by = now, Clean(UnitName("player"))
     b.added = added
-    local limit, code = MAX_ENTRIES
-    repeat
-        code = SF.BuildBankCode(b, limit)
-        limit = math.floor(limit / 2)
-    until #code <= MAX_CODE or limit < 10
-    b.code = code
-    local nLog = #b.money
-    for _, log in pairs(b.logs) do nLog = nLog + #log end
-    SF.Print(("Guild bank log saved: %d new entr%s, %d kept, %d tab%s. The uploader sends it after you log out or /reload (WoW only saves addon data then).")
-        :format(added, added == 1 and "y" or "ies", nLog, #b.tabs, #b.tabs == 1 and "" or "s"))
-    SF.Changed()
+    -- The vault is read above, all at once; the code is compressed a little each frame (Jobs.lua).
+    SF.Job("bank", function()
+        local limit, code = MAX_ENTRIES
+        repeat
+            code = SF.BuildBankCode(b, limit)
+            limit = math.floor(limit / 2)
+        until #code <= MAX_CODE or limit < 10
+        b.code = code
+        local nLog = #b.money
+        for _, log in pairs(b.logs) do nLog = nLog + #log end
+        SF.Print(("Guild bank log saved: %d new entr%s, %d kept, %d tab%s. The uploader sends it after you log out or /reload (WoW only saves addon data then).")
+            :format(added, added == 1 and "y" or "ies", nLog, #b.tabs, #b.tabs == 1 and "" or "s"))
+        SF.Changed()
+    end)
 end
 
 function SF.BankOpen()

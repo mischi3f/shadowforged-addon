@@ -611,9 +611,9 @@ local function RequestRoster()
 end
 
 function SF.BuildRosterCode()
-    local total = GetNumGuildMembers and GetNumGuildMembers() or 0
     local guildName = GetGuildInfo and GetGuildInfo("player") or ""
-    local mains = SF.GuildoMains(guildName)
+    local mains = SF.GuildoMains(guildName)                 -- may pause; the roster below is read without pausing
+    local total = GetNumGuildMembers and GetNumGuildMembers() or 0
     local lines = { table.concat({ "R", Clean(guildName), tostring(total), tostring(time()), Clean(UnitName("player")) }, "\t") }
     local count = 0
     for i = 1, total do
@@ -642,7 +642,7 @@ function SF.ExportRoster(auto)
         if not auto then SF.Print("Only guild officers can export the guild roster.") end
         return
     end
-    if rosterWait then return end
+    if SF.RosterPending() then return end
     local showOffline = GetGuildRosterShowOffline and GetGuildRosterShowOffline()
     if SetGuildRosterShowOffline then SetGuildRosterShowOffline(true) end   -- offline members count too
     rosterWait = { showOffline = showOffline, at = GetTime(), auto = auto }
@@ -651,10 +651,16 @@ function SF.ExportRoster(auto)
     SF.Changed()
 end
 
+-- The roster is read in one go (in the same frame, so nobody is missed or counted twice if the game re-sorts it);
+-- the code is then compressed a little each frame as a background job.
 function SF.FinishRoster()
     local w = rosterWait
     if not w then return end
     rosterWait = nil
+    SF.Job("roster", function() SF.FinishRosterNow(w) end)
+end
+
+function SF.FinishRosterNow(w)
     local code, count, total, sig = SF.BuildRosterCode()
     if w.showOffline == false and SetGuildRosterShowOffline then SetGuildRosterShowOffline(false) end
     if count == 0 then
@@ -681,13 +687,13 @@ function SF.FinishRoster()
     else
         SF.Print(("Guild roster exported: %d characters. /reload so the uploader sends it, or copy the code."):format(count))
     end
-    if SF.BuildCrafts then pcall(SF.BuildCrafts) end
-    if SF.BuildGRM then pcall(SF.BuildGRM) end
+    SF.QueueCrafts()
+    SF.QueueGRM()
     if SF.ShowRoster then SF.ShowRoster() end
     SF.Changed()
 end
 
-function SF.RosterPending() return rosterWait ~= nil end
+function SF.RosterPending() return rosterWait ~= nil or SF.JobQueued("roster") end
 
 -- ---------------------------------------------------------------- loot log
 -- While attendance is tracked, every item someone in the raid receives (epic and better by default, blues too if you
@@ -925,7 +931,10 @@ local QUIET_FOR = 60
 local reported = {}
 function SF.Safe(fn, ...)
     local ok, err = pcall(fn, ...)
-    if ok then return end
+    if not ok then SF.Report(err) end
+end
+
+function SF.Report(err)
     err = tostring(err)
     local t = GetTime()
     if reported[err] and t - reported[err] < QUIET_FOR then return end
@@ -1147,9 +1156,10 @@ local function OnUpdate(elapsed)
     if SF.dormant then return end
     if exportsAt and GetTime() >= exportsAt and not (InCombatLockdown and InCombatLockdown()) then
         exportsAt = nil
+        -- One after another, a few milliseconds a frame (Jobs.lua). All at once this was a 0.2 s freeze.
         if SF.ReadOwnProfessions then pcall(SF.ReadOwnProfessions) end
-        if SF.BuildCrafts then pcall(SF.BuildCrafts) end
-        if SF.BuildGRM then pcall(SF.BuildGRM) end
+        SF.QueueCrafts()
+        SF.QueueGRM()
         if db.options.rosterAuto ~= false then pcall(SF.ExportRoster, true) end
     end
     ProcessQueue()
@@ -1157,6 +1167,8 @@ local function OnUpdate(elapsed)
     if rosterWait and GetTime() - rosterWait.at >= ROSTER_WAIT then SF.FinishRoster() end
     SF.BankTick()
     if SF.RecipesTick then SF.RecipesTick() end
+    if SF.SyncLogTick then SF.SyncLogTick() end
+    SF.JobsTick()
     sinceSample = sinceSample + elapsed
     if sinceSample >= SAMPLE_EVERY then
         sinceSample = 0
@@ -1233,6 +1245,13 @@ SlashCmdList.SHADOWFORGED = function(msg)
         db.options.recipeSync = db.options.recipeSync == false
         SF.Print(db.options.recipeSync and "Sharing recipes with guild officers is on."
             or "Sharing recipes with guild officers is off. /sfi recipesync turns it back on.")
+    elseif cmd == "synclog" then
+        SF.SyncLogCommand()
+    elseif cmd == "syncchat" then
+        rest = (rest or ""):lower()
+        SF.SyncChatToggle(rest == "on" or (rest ~= "off" and nil))
+    elseif cmd == "oneforall" then
+        SF.OneForAllCommand((rest or ""):lower())
     elseif cmd == "loot" then
         SF.ShowLoot()
     elseif cmd == "lootblues" then
@@ -1249,6 +1268,6 @@ SlashCmdList.SHADOWFORGED = function(msg)
     elseif cmd == "minimap" then
         if SF.ToggleMinimap then SF.ToggleMinimap() end
     else
-        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi end, /sfi autotrack, /sfi endprompt, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi rosterauto, /sfi crafts, /sfi recipes, /sfi recipesync, /sfi grm, /sfi loot, /sfi lootblues, /sfi bankauto, /sfi bankcheck, /sfi minimap")
+        SF.Print("/sfi opens the window. Also: /sfi invite, /sfi groups, /sfi autogroups, /sfi start, /sfi end, /sfi autotrack, /sfi endprompt, /sfi export, /sfi save, /sfi saveprompt, /sfi clear, /sfi roster, /sfi rosterauto, /sfi crafts, /sfi recipes, /sfi recipesync, /sfi synclog, /sfi syncchat, /sfi oneforall, /sfi grm, /sfi loot, /sfi lootblues, /sfi bankauto, /sfi bankcheck, /sfi minimap")
     end
 end

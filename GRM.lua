@@ -56,6 +56,7 @@ local function MemberLines(members, lines)
     end
     table.sort(list, function(a, b) return tostring(a.name):lower() < tostring(b.name):lower() end)
     for _, p in ipairs(list) do
+        SF.Yield()
         local name = Name(p.name)
         if name ~= "" then
             local join = type(p.joinDateHist) == "table" and p.joinDateHist[1] or {}
@@ -114,8 +115,10 @@ end
 
 local function EventLines(log, lines)
     if type(log) ~= "table" then return end
-    local found = {}
-    for _, e in pairs(log) do
+    local found, entries = {}, {}
+    for _, e in pairs(log) do entries[#entries + 1] = e end    -- GRM can add to its log while this pauses
+    for n, e in ipairs(entries) do
+        if n % 20 == 0 then SF.Yield() end
         local ok, when, line = pcall(EventLine, e)
         if ok and line then found[#found + 1] = { when = when or 0, line = line } end
     end
@@ -149,7 +152,7 @@ function SF.BuildGRM(force)
     if not db then return nil, "Not loaded yet." end
     local guildName = GetGuildInfo and GetGuildInfo("player") or ""
     local lines, count = {}, 0
-    local ok = pcall(function()
+    local ok = SF.PCall(function()
         local members = GuildTable(_G.GRM_GuildMemberHistory_Save, guildName)
         if type(members) ~= "table" then return end
         MemberLines(members, lines)
@@ -159,7 +162,8 @@ function SF.BuildGRM(force)
     end)
     if not ok or count == 0 then return nil, "No GRM data for this guild (is Guild Roster Manager installed and enabled?)." end
     local sum = 0
-    for _, l in ipairs(lines) do
+    for n, l in ipairs(lines) do
+        if n % 50 == 0 then SF.Yield() end
         for i = 1, #l do sum = (sum * 31 + l:byte(i)) % 2147483647 end
     end
     local sig = guildName .. "|" .. #lines .. "|" .. sum
@@ -172,10 +176,18 @@ function SF.BuildGRM(force)
     return count
 end
 
+-- Build as a background job, a few milliseconds a frame (Jobs.lua).
+function SF.QueueGRM()
+    SF.Job("grm", function() SF.BuildGRM() end)
+end
+
 function SF.GRMCommand()
-    local n, why = SF.BuildGRM(true)
-    if not n then SF.Print(why) return end
-    local parts = #(SF.DB().grm.parts or {})
-    SF.Print(("Guild history from GRM: %d members ready (%d code%s). /reload or log out and the uploader sends it.")
-        :format(n, parts, parts == 1 and "" or "s"))
+    SF.Print("Building the guild history...")
+    SF.Job("grm-command", function()
+        local n, why = SF.BuildGRM(true)
+        if not n then SF.Print(why) return end
+        local parts = #(SF.DB().grm.parts or {})
+        SF.Print(("Guild history from GRM: %d members ready (%d code%s). /reload or log out and the uploader sends it.")
+            :format(n, parts, parts == 1 and "" or "s"))
+    end)
 end
